@@ -79,7 +79,7 @@ Errors are JSON: `{ "error": { "code", "message", "details?" } }`: `VALIDATION_F
 | PUT / GET | `/v1/collections/:name/places` | write / read | `{ places: [...] }` upsert → `{ created, updated, total }`; browse (`limit`, `cursor`). |
 | GET / DELETE | `/v1/collections/:name/places/:id` | read / write | One place; delete. |
 | GET | `/v1/collections/:name/nearby` | read | `lat`, `lng`, `radius` (km), `limit`, `filter.<key>=v` → nearest places with distance and bearing. |
-| GET | `/v1/reverse` | read | `lat`, `lon`, `collection?`, `limit?` (1-10, default 1) → `{ from, searchedKm, items }`, nearest first with collection, distance and bearing. |
+| GET | `/v1/reverse` | read | `lat`, `lon`, `collection?`, `limit?` (1-10, default 1) → `{ from, searchedKm, items, nextCursor: null }`, nearest first with collection, distance and bearing. |
 | GET | `/v1/places/search` | read | `q`, `collection?`, `limit?` (1-100, default 20), `cursor?` → `{ q, items, nextCursor }`, names starting with `q`. |
 | GET | `/v1/stats` | read | Database info, counts, sizes. |
 | GET | `/metrics` | read | Prometheus text: lookups by result, database loaded and build epoch (`geo_mmdb_built_at`), refresh runs by result, flag entries, time zone polygons, collections, places, database size, uptime. |

@@ -157,6 +157,7 @@ test('API: GET /v1/reverse returns the nearest places with distance, in one coll
   let res = await app.inject({ url: '/v1/reverse?lat=41.03&lon=28.98', headers: bearer(READ_KEY) });
   assert.equal(res.statusCode, 200, res.body);
   assert.deepEqual([json(res).items.length, json(res).items[0].id, json(res).items[0].collection, json(res).searchedKm, typeof json(res).items[0].distanceKm, typeof json(res).items[0].bearing], [1, 'l1', 'lockers', 1, 'number', 'number']);
+  assert.equal(json(res).nextCursor, null, 'every list answers { items, nextCursor } (regression: reverse lacked nextCursor)');
   res = await app.inject({ url: '/v1/reverse?lat=41.03&lon=28.98&limit=10&collection=branches', headers: bearer(READ_KEY) });
   assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id), ['taksim', 'besiktas', 'kadikoy', 'ankara'], 'widened up to MAX_RADIUS_KM, nearest first');
   assert.equal(json(res).searchedKm, 500);

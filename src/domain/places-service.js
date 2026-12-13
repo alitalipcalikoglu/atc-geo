@@ -145,7 +145,7 @@ export class PlacesService {
     }
     hits.sort((a, b) => a.distanceKm - b.distanceKm || a.row.collection.localeCompare(b.row.collection) || a.row.id.localeCompare(b.row.id));
     const items = hits.slice(0, limit).map(({ row, distanceKm }) => ({ collection: row.collection, ...PlacesService.view(row), distanceKm: Math.round(distanceKm * 1000) / 1000, bearing: Math.round(GeoPoint.bearing(from, { lat: row.lat, lng: row.lng })) }));
-    return { from, searchedKm, items };
+    return { from, searchedKm, items, nextCursor: null }; // top-N by distance: the list is complete
   }
 
   /**

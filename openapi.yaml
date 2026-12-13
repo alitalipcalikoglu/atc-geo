@@ -1302,10 +1302,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [from, searchedKm, items]
+                required: [from, searchedKm, items, nextCursor]
                 properties:
                   from: { $ref: '#/components/schemas/Point' }
                   searchedKm: { type: number }
+                  nextCursor: { type: 'null', description: Always null; the list is complete. }
                   items:
                     type: array
                     items:

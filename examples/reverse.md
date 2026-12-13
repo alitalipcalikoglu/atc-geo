@@ -16,7 +16,8 @@ gcurl "$GEO/v1/reverse?lat=41.03&lon=28.98&limit=3"
     { "collection": "lockers", "id": "l1", "name": "Locker Galata", "lat": 41.0256, "lng": 28.9741, "attrs": {}, "updatedAt": "...", "distanceKm": 0.68, "bearing": 225 },
     { "collection": "branches", "id": "taksim", "name": "Taksim", "lat": 41.037, "lng": 28.985, "attrs": { "type": "locker" }, "updatedAt": "...", "distanceKm": 0.876, "bearing": 28 },
     { "collection": "branches", "id": "besiktas", "...": "..." }
-  ]
+  ],
+  "nextCursor": null
 }
 ```
 
