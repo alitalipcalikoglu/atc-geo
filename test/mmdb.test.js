@@ -172,3 +172,15 @@ for (const [label, trailer] of /** @type {const} */ ([
     throwsFormatError(() => look(bad, '8.8.8.8'));
   });
 }
+
+test('MmdbReader: a record with a __proto__ key decodes to an own property, never a prototype', async () => {
+  const { MmdbWriter } = await import('./mmdb-writer.js');
+  const w = new MmdbWriter({ databaseType: 'Test-Evil' });
+  w.add('203.0.113.0/24', JSON.parse('{"country":{"iso_code":"XX"},"__proto__":{"polluted":true}}'));
+  const r = new MmdbReader(w.build());
+  const data = /** @type {any} */ (look(r, '203.0.113.9')?.data);
+  assert.equal(data.country.iso_code, 'XX');
+  assert.equal(Object.getPrototypeOf(data), null);
+  assert.equal(/** @type {any} */ ({}).polluted, undefined, 'Object.prototype untouched');
+  assert.deepEqual(Object.keys(data).sort(), ['__proto__', 'country']);
+});

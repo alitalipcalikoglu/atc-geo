@@ -163,7 +163,7 @@ export class IpLookup {
     return {
       ...base,
       found: true,
-      network: `${ip.version === 4 ? ip.text : ip.text}/${hit.prefixLength}`,
+      network: IpAddress.network(ip, hit.prefixLength),
       country,
       registeredCountry: d.registered_country?.iso_code ? this.#country(d.registered_country.iso_code, d.registered_country.names, lang) : null,
       continent: d.continent?.code ? { code: d.continent.code, name: pick(d.continent.names) ?? d.continent.code } : country ? { code: this.reference.byAlpha2.get(country.code)?.continent ?? null, name: null } : null,
@@ -191,6 +191,6 @@ export class IpLookup {
     if (!hit) return null;
     const d = hit.data;
     const number = d.autonomous_system_number ?? (typeof d.asn === 'string' ? Number(d.asn.replace(/^AS/i, '')) : d.asn) ?? null;
-    return { number: number === null ? null : Number(number), organization: d.autonomous_system_organization ?? d.name ?? d.organization ?? null, network: `${ip.version === 4 ? Array.from(ip.bytes.slice(12)).join('.') : IpAddress.format6(ip.bytes)}/${hit.prefixLength}` };
+    return { number: number === null ? null : Number(number), organization: d.autonomous_system_organization ?? d.name ?? d.organization ?? null, network: IpAddress.network(ip, hit.prefixLength) };
   }
 }

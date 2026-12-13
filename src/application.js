@@ -62,7 +62,7 @@ export class Application {
     });
     this.shutdown = shutdown;
     // Not a shutdown step: reloads the IP database in place, independent of the lifecycle above.
-    process.on('SIGHUP', () => { app.log.info('SIGHUP: reloading IP database'); this.ipLookup.tryLoad(); });
+    process.on('SIGHUP', () => { app.log.info('SIGHUP: reloading IP database'); this.ipLookup.tryLoad(); api.invalidateReady(); });
     this.audit.logger = app.log;
     this.audit.start();
     await app.listen({ port: config.port, host: config.host });

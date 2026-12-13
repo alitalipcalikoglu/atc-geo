@@ -31,7 +31,7 @@ gcurl "$GEO/v1/collections/branches/nearby?lat=41.0082&lng=28.9784&radius=10&lim
 
 ```json
 {
-  "from": { "lat": 41.0082, "lng": 28.9784 }, "radiusKm": 10, "total": 2,
+  "from": { "lat": 41.0082, "lng": 28.9784 }, "radiusKm": 10, "total": 2,   // total = everything within the radius; items = the nearest `limit` (max 100), no paging
   "items": [
     { "id": "kadikoy",  "name": "Kadıköy",  "lat": 40.9903, "lng": 29.0252, "attrs": { "type": "store", "parking": true, "hours": "09-21" }, "updatedAt": "...", "distanceKm": 4.403, "bearing": 117 },
     { "id": "besiktas", "name": "Beşiktaş", "lat": 41.0422, "lng": 29.0067, "attrs": { "type": "store", "parking": false }, "updatedAt": "...", "distanceKm": 4.464, "bearing": 32 }

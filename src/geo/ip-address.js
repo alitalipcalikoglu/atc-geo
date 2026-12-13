@@ -18,7 +18,9 @@ export class IpAddress {
       private: [['10.0.0.0', 8, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.168.0.0', 16, 'ipv4'], ['100.64.0.0', 10, 'ipv4'], ['fc00::', 7, 'ipv6']],
       'link-local': [['169.254.0.0', 16, 'ipv4'], ['fe80::', 10, 'ipv6']],
       multicast: [['224.0.0.0', 4, 'ipv4'], ['ff00::', 8, 'ipv6']],
-      reserved: [['192.0.0.0', 24, 'ipv4'], ['192.0.2.0', 24, 'ipv4'], ['198.18.0.0', 15, 'ipv4'], ['198.51.100.0', 24, 'ipv4'], ['203.0.113.0', 24, 'ipv4'], ['240.0.0.0', 4, 'ipv4'], ['2001:db8::', 32, 'ipv6'], ['100::', 64, 'ipv6']],
+      // IPv6 also: NAT64 well-known and local prefixes, the deprecated IPv4-compatible and site-local
+      // ranges, and Teredo; none of them names a host a geolocation database could place.
+      reserved: [['192.0.0.0', 24, 'ipv4'], ['192.0.2.0', 24, 'ipv4'], ['198.18.0.0', 15, 'ipv4'], ['198.51.100.0', 24, 'ipv4'], ['203.0.113.0', 24, 'ipv4'], ['240.0.0.0', 4, 'ipv4'], ['2001:db8::', 32, 'ipv6'], ['100::', 64, 'ipv6'], ['64:ff9b::', 96, 'ipv6'], ['64:ff9b:1::', 48, 'ipv6'], ['::', 96, 'ipv6'], ['fec0::', 10, 'ipv6'], ['2001::', 32, 'ipv6']],
     };
     return Object.fromEntries(Object.entries(spec).map(([kind, nets]) => {
       const list = new BlockList();
@@ -85,7 +87,28 @@ export class IpAddress {
    */
   static classify(ip) {
     const family = ip.version === 4 ? 'ipv4' : 'ipv6';
-    for (const kind of IpAddress.KINDS) if (IpAddress.#lists[kind].check(ip.text, family)) return kind;
+    // Narrow kinds first: `::` and `::1` sit inside the deprecated IPv4-compatible `::/96` reserved range.
+    for (const kind of IpAddress.CHECK_ORDER) if (IpAddress.#lists[kind].check(ip.text, family)) return kind;
     return 'public';
+  }
+
+  /** @type {readonly ['unspecified', 'loopback', 'link-local', 'multicast', 'private', 'reserved']} */
+  static CHECK_ORDER = ['unspecified', 'loopback', 'link-local', 'multicast', 'private', 'reserved'];
+
+  /**
+   * CIDR text of the network an address belongs to: the address masked to `prefixLength` bits.
+   * For IPv4 the prefix may be counted over the 16-byte mapped form (96 + n) or over 32 bits.
+   * @param {{ version: 4|6, bytes: Uint8Array }} ip
+   * @param {number} prefixLength
+   */
+  static network(ip, prefixLength) {
+    const masked = new Uint8Array(ip.bytes);
+    const bits = ip.version === 4 && prefixLength <= 32 ? prefixLength + 96 : prefixLength;
+    for (let i = 0; i < 16; i++) {
+      const keep = Math.max(0, Math.min(8, bits - i * 8));
+      masked[i] &= keep === 8 ? 0xff : (0xff << (8 - keep)) & 0xff;
+    }
+    const v4Prefix = prefixLength > 32 ? prefixLength - 96 : prefixLength;
+    return ip.version === 4 ? `${Array.from(masked.slice(12)).join('.')}/${v4Prefix}` : `${IpAddress.format6(masked)}/${prefixLength}`;
   }
 }

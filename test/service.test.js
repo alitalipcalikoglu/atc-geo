@@ -13,7 +13,7 @@ import { cityDatabase } from './mmdb-writer.js';
 test('IpLookup: normalised results, special ranges, ASN, misses, reload failures', () => {
   const { ipLookup } = testService();
   const tr = ipLookup.lookup('81.5.6.7', 'tr');
-  assert.deepEqual([tr.found, tr.kind, tr.network, tr.country?.code, tr.country?.name, tr.country?.callingCodes, tr.region, tr.city, tr.postal, tr.location, tr.timezone, tr.asn, tr.source], [true, 'public', '81.5.6.7/8', 'TR', 'Türkiye', ['+90'], { code: '34', name: 'İstanbul' }, { name: 'İstanbul' }, '34000', { lat: 41.0138, lng: 28.9497, accuracyKm: 50 }, 'Europe/Istanbul', { number: 9121, organization: 'Turk Telekom', network: '81.5.6.7/8' }, 'Test-City']);
+  assert.deepEqual([tr.found, tr.kind, tr.network, tr.country?.code, tr.country?.name, tr.country?.callingCodes, tr.region, tr.city, tr.postal, tr.location, tr.timezone, tr.asn, tr.source], [true, 'public', '81.0.0.0/8', 'TR', 'Türkiye', ['+90'], { code: '34', name: 'İstanbul' }, { name: 'İstanbul' }, '34000', { lat: 41.0138, lng: 28.9497, accuracyKm: 50 }, 'Europe/Istanbul', { number: 9121, organization: 'Turk Telekom', network: '81.0.0.0/8' }, 'Test-City']);
   assert.equal(ipLookup.lookup('81.5.6.7', 'en').city?.name, 'Istanbul');
   assert.equal(ipLookup.lookup('81.5.6.7', 'de').city?.name, 'Istanbul', 'unknown language falls back to English');
   const priv = ipLookup.lookup('10.1.2.3', 'en');
@@ -21,7 +21,7 @@ test('IpLookup: normalised results, special ranges, ASN, misses, reload failures
   const miss = ipLookup.lookup('9.9.9.9', 'en');
   assert.deepEqual([miss.found, miss.kind, miss.country, miss.source], [false, 'public', null, 'Test-City']);
   const ru = ipLookup.lookup('2a02:6b8::2:242', 'en');
-  assert.deepEqual([ru.network, ru.country?.code, ru.city?.name, ru.continent?.code, ru.timezone], ['2a02:6b8::2:242/32', 'RU', 'Moscow', 'EU', 'Europe/Moscow']);
+  assert.deepEqual([ru.network, ru.country?.code, ru.city?.name, ru.continent?.code, ru.timezone], ['2a02:6b8::/32', 'RU', 'Moscow', 'EU', 'Europe/Moscow']);
   assert.equal(ipLookup.lookup('2001:4860::8888', 'en').timezone, null, 'no zone in data and several zones for the country');
   assert.throws(() => ipLookup.lookup('not-an-ip', 'en'), (e) => e instanceof GeoError && e.code === 'INVALID_IP');
   assert.deepEqual(ipLookup.info().lookups, { hit: 5, miss: 1, special: 1 });
@@ -137,4 +137,16 @@ test('PlacesService: collections, all-or-nothing upserts, nearby with filters an
   places.upsert('branches', BRANCHES.slice(0, 1));
   places.removeCollection('branches');
   assert.deepEqual([collections.all().length, placeStore.total()], [0, 0], 'cascade');
+});
+
+test('IpAddress: network is the masked prefix; NAT64, IPv4-compatible, site-local and Teredo are reserved; :: and ::1 keep their kinds', async () => {
+  const { IpAddress } = await import('../src/geo/ip-address.js');
+  const p = (/** @type {string} */ t) => /** @type {NonNullable<ReturnType<typeof IpAddress.parse>>} */ (IpAddress.parse(t));
+  assert.equal(IpAddress.network(p('81.5.6.7'), 8), '81.0.0.0/8');
+  assert.equal(IpAddress.network(p('81.5.6.7'), 104), '81.0.0.0/8', 'a prefix counted over the mapped 128 bits');
+  assert.equal(IpAddress.network(p('10.20.30.40'), 29), '10.20.30.40/29');
+  assert.equal(IpAddress.network(p('2a02:6b8::2:242'), 32), '2a02:6b8::/32');
+  assert.equal(IpAddress.network(p('2a02:6b8:1234:5678::1'), 50), '2a02:6b8:1234:4000::/50');
+  assert.deepEqual(['64:ff9b::c000:201', '64:ff9b:1::1', '::1.2.3.4', 'fec0::1', '2001::1'].map((t) => IpAddress.classify(p(t))), ['reserved', 'reserved', 'reserved', 'reserved', 'reserved']);
+  assert.deepEqual(['::', '::1', '2001:db8::1', '2a02:6b8::1'].map((t) => IpAddress.classify(p(t))), ['unspecified', 'loopback', 'reserved', 'public']);
 });

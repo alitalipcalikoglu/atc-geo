@@ -167,7 +167,8 @@ export class MmdbReader {
         // buffer either way); this is purely a fail-fast/perf nicety for an absurd declared size.
         const remaining = b.length - offset;
         if (size * 2 > remaining) throw new MmdbFormatError(`map at offset ${offset} declares ${size} entries, needs at least ${size * 2} bytes but only ${remaining} remain`);
-        /** @type {Record<string, unknown>} */ const map = {};
+        // No prototype: a crafted database with a `__proto__` key must not reach Object.prototype.
+        /** @type {Record<string, unknown>} */ const map = Object.create(null);
         for (let i = 0; i < size; i++) {
           const k = this.#decode(offset, depth + 1);
           const v = this.#decode(k.next, depth + 1);

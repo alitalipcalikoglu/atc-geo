@@ -10,7 +10,7 @@ gcurl "$GEO/v1/ip/81.5.6.7?lang=tr"
   "version": 4,
   "kind": "public",
   "found": true,
-  "network": "81.5.6.7/8",
+  "network": "81.0.0.0/8",
   "country": { "code": "TR", "name": "Türkiye", "eu": false, "callingCodes": ["+90"], "currency": "TRY" },
   "registeredCountry": { "code": "TR", "name": "Türkiye", "eu": false, "callingCodes": ["+90"], "currency": "TRY" },
   "continent": { "code": "AS", "name": "Asya" },
@@ -19,13 +19,13 @@ gcurl "$GEO/v1/ip/81.5.6.7?lang=tr"
   "postal": "34000",
   "location": { "lat": 41.0138, "lng": 28.9497, "accuracyKm": 50 },
   "timezone": "Europe/Istanbul",
-  "asn": { "number": 9121, "organization": "Turk Telekom", "network": "81.5.6.7/8" },
+  "asn": { "number": 9121, "organization": "Turk Telekom", "network": "81.0.0.0/8" },
   "source": "GeoLite2-City"
 }
 ```
 
-- `kind` classifies the address before any database is consulted: `public`, `private` (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7), `loopback`, `link-local`, `multicast`, `reserved` (documentation and benchmark ranges), `unspecified`. Only `public` addresses are looked up; the others return `found: false` without touching the database.
-- `network` is the address with the prefix length of the matching database entry.
+- `kind` classifies the address before any database is consulted: `public`, `private` (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7), `loopback`, `link-local`, `multicast`, `reserved` (documentation and benchmark ranges, NAT64 `64:ff9b::/96`, the deprecated IPv4-compatible `::/96` and site-local `fec0::/10`, Teredo `2001::/32`), `unspecified`. Only `public` addresses are looked up; the others return `found: false` without touching the database.
+- `network` is the matching database entry as CIDR: the address masked to the entry's prefix length (`81.0.0.0/8`, not `81.5.6.7/8`).
 - `country` is where the address is used; `registeredCountry` is where it was allocated (they differ for satellite providers and multinational networks). Country entries are enriched from the built-in reference table (EU membership, calling codes, currency), so a Country-only database still gives useful context.
 - `region`, `city`, `postal`, `location` and `accuracyKm` exist with City databases; Country databases return `null` for them.
 - `timezone` comes from the database, or from the reference table when the country has exactly one zone.
@@ -47,7 +47,7 @@ A public address the database does not know. `source` says which database answer
 gcurl $GEO/v1/ip/self
 ```
 
-Looks up the address the request came from (`X-Forwarded-For` is honoured only with `TRUST_PROXY=true`). Handy for a "where am I" endpoint routed through the gateway.
+Looks up the address the request came from (`X-Forwarded-For` is honoured only with `TRUST_PROXY=true`). Handy for a "where am I" endpoint routed through the gateway; behind the gateway (or any proxy) `TRUST_PROXY=true` is required, otherwise the answer describes the gateway's own address.
 
 ## Batches
 
