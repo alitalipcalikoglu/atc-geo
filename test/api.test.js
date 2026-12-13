@@ -27,7 +27,7 @@ test('API: readiness reflects a database that failed to load', async (t) => {
   t.after(() => app.close());
   const res = await app.inject({ url: '/ready' });
   assert.equal(res.statusCode, 503);
-  assert.match(json(res).error, /IP database not loaded/);
+  assert.equal(json(res).error, 'a dependency is not ready', 'the cause stays in the log: /ready is public');
   assert.equal((await app.inject({ url: '/v1/ip/8.8.8.8', headers: bearer(READ_KEY) })).statusCode, 503);
   assert.equal(json(await app.inject({ url: '/v1/ip/10.0.0.1', headers: bearer(READ_KEY) })).kind, 'private');
   const none = await buildApp({ MMDB_PATH: '', ASN_MMDB_PATH: '' });

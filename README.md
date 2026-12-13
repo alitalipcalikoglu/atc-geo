@@ -41,7 +41,7 @@ npm run typecheck
 - **Phone**: E.164 normalization from the calling-code table with trunk-prefix handling and shared-code disambiguation; length validity only, no national plans.
 - **Distance**: haversine km/m/mi and bearing.
 - **Places**: named collections of `{ id, name, lat, lng, attrs }`, upserted all-or-nothing; nearby search within a radius with attribute filters, nearest first.
-- **Keys** are `id:secret[:role]` with roles `read`, `write`, `readwrite`.
+- **Keys** are `id:secret[:role]` with the platform roles `read`, `write`, `readwrite` (default), `admin` (does everything `readwrite` does). A key without the role gets `403 FORBIDDEN` before the body is validated.
 
 ## Boundaries
 
@@ -53,12 +53,12 @@ npm run typecheck
 
 ## API
 
-Errors are JSON: `{ "error": { "code", "message", "details?" } }`. `lang` (BCP 47) is accepted by every reference endpoint.
+Errors are JSON: `{ "error": { "code", "message", "details?" } }`: `VALIDATION_FAILED`, `INVALID_IP`, `INVALID_COORDINATES`, `INVALID_PHONE`, `INVALID_PLACE`, `INVALID_CURSOR` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403); `COUNTRY_NOT_FOUND`, `CURRENCY_NOT_FOUND`, `TIMEZONE_NOT_FOUND`, `COLLECTION_NOT_FOUND`, `PLACE_NOT_FOUND`, `NOT_FOUND` (404); `COLLECTION_EXISTS`, `DATABASE_RELOAD_FAILED`, `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS` (409); `BATCH_TOO_LARGE` (413); `RATE_LIMITED` (429); `DATABASE_UNAVAILABLE` (503). Full contract: [openapi.yaml](openapi.yaml). `lang` (BCP 47) is accepted by every reference endpoint.
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | GET | `/health`, `/ready`, `/v1/info` | none | Liveness; readiness (database, IP database when configured; cached 10 s); service identity (version, API version, capabilities, schema version, service-core version). |
-| GET | `/v1/ip/:ip`, `/v1/ip/self` | read | Geolocation of an address, or of the caller. |
+| GET | `/v1/ip/:ip`, `/v1/ip/self` | read | Geolocation of an address, or of the caller (`self` is the socket peer, or the forwarded client address with `TRUST_PROXY=true`; behind the gateway without it, the gateway's own address). |
 | POST | `/v1/ip/batch` | read | `{ ips: [...], lang? }` → per-address results or errors. |
 | GET / POST | `/v1/database`, `/v1/database/reload` | read / write | Loaded databases, build dates, lookup counters; reload the files. |
 | GET | `/v1/countries`, `/v1/countries/:code` | read | `q`, `continent`, `eu`, `currency`, `lang`; one country by alpha-2, alpha-3 or numeric code. |
@@ -77,7 +77,7 @@ Errors are JSON: `{ "error": { "code", "message", "details?" } }`. `lang` (BCP 4
 
 ## Conventions
 
-- Lists answer `{ items, nextCursor }`; pass `nextCursor` back as `cursor`. Reference lists, collections and nearby results are complete (`nextCursor: null`); places page by name. Collection names and place ids are natural keys.
+- Lists answer `{ items, nextCursor }`; pass `nextCursor` back as `cursor`. Reference lists and collections are complete (`nextCursor: null`); nearby results are the nearest `limit` places and also end with `nextCursor: null` (a top-N, not a page: widen the radius or raise `limit` for more, a documented exception); places page by name. Collection names and place ids are natural keys.
 - Collection creation and clear honour `Idempotency-Key`: a repeat with the same key (per API key and caller — the console's `X-Actor` counts — for 24 h) replays the first 2xx answer with `Idempotent-Replayed: true`; another body is `409 IDEMPOTENCY_MISMATCH`. Lookups and batch lookups are read-only.
 
 ## Examples

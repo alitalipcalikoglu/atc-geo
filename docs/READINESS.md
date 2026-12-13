@@ -16,7 +16,7 @@ audit (`AUDIT_URL`/`AUDIT_API_KEY`), optional, both-or-neither. Nothing else —
 ## Persistence
 
 SQLite (`DB_PATH`): `collections` and `places` only (place data you upload) — standard migration
-mechanism. The MMDB files (`MMDB_PATH`, optional; `ASN_MMDB_PATH`, optional) are read entirely into
+mechanism, one migration (the base schema). The MMDB files (`MMDB_PATH`, optional; `ASN_MMDB_PATH`, optional) are read entirely into
 memory at load time (`readFileSync` into a `Buffer`); `data/countries.json` (bundled with the code)
 is a plain, versioned JSON table, not written to at runtime.
 
@@ -27,7 +27,8 @@ is a plain, versioned JSON table, not written to at runtime.
 ## Readiness endpoint
 
 `GET /ready`: `db.ping()` **and**, when `MMDB_PATH` is configured, that the IP database is actually
-loaded. Cached 10 s. Read-only.
+loaded. Cached 10 s. Read-only. A failure answers `503 { status: 'unavailable', error: 'a dependency is not
+ready' }` and logs the cause (never returned: the route needs no credentials).
 
 ## Graceful shutdown
 

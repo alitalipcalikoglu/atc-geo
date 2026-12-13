@@ -19,6 +19,7 @@ export const WRITE_KEY = 'w'.repeat(40);
 export function testEnv(overrides = {}) {
   return {
     PORT: '0',
+    ALLOW_EPHEMERAL_PORT: 'true',
     GEO_API_KEYS: `console:${RW_KEY},site:${READ_KEY}:read,loader:${WRITE_KEY}:write`,
     DB_PATH: ':memory:',
     LOG_LEVEL: 'silent',

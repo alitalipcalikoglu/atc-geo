@@ -15,7 +15,9 @@ test('Config: rejects bad input', () => {
   const bad = (/** @type {Record<string,string>} */ o, /** @type {RegExp} */ re) => assert.throws(() => Config.fromEnv(testEnv(o)), (e) => e instanceof ConfigError && re.test(e.message));
   bad({ GEO_API_KEYS: '' }, /GEO_API_KEYS is required/);
   bad({ GEO_API_KEYS: 'a:short' }, /at least 32/);
-  bad({ GEO_API_KEYS: `a:${'a'.repeat(40)}:owner` }, /one of read, write, readwrite/);
+  bad({ GEO_API_KEYS: `a:${'a'.repeat(40)}:owner` }, /one of read, write, readwrite, admin/);
+  bad({ PORT: '0', ALLOW_EPHEMERAL_PORT: '' }, /ALLOW_EPHEMERAL_PORT/);
+  assert.deepEqual(Config.fromEnv({ ...testEnv(), GEO_API_KEYS: `ops:${'z'.repeat(40)}:admin` }).apiKeys.map((k) => k.role), ['admin'], 'admin is a role');
   bad({ GEO_API_KEYS: `a:${'a'.repeat(40)}:read:extra` }, /id:secret\[:role\]/);
   bad({ DEFAULT_LANG: 'no such lang!' }, /valid language tag/);
   bad({ MAX_RADIUS_KM: '0' }, />= 1/);
