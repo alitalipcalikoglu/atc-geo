@@ -29,6 +29,10 @@ export class Config {
     this.asnMmdbPath = v.asnMmdbPath;
     this.mmdbSha256 = v.mmdbSha256;
     this.asnMmdbSha256 = v.asnMmdbSha256;
+    this.mmdbRefresh = v.mmdbRefresh;
+    this.allowInsecureUrls = v.allowInsecureUrls;
+    this.ipFlagsFile = v.ipFlagsFile;
+    this.tzFile = v.tzFile;
     this.apiKeys = v.apiKeys;
     this.rateLimitMax = v.rateLimitMax;
     this.maxBatch = v.maxBatch;
@@ -60,6 +64,8 @@ export class Config {
     const keyPath = r.optional('TLS_KEY_PATH');
     if (Boolean(certPath) !== Boolean(keyPath)) throw new ConfigError('TLS_CERT_PATH and TLS_KEY_PATH must be set together');
 
+    const mmdbPath = r.optional('MMDB_PATH');
+    const mmdbSha256 = Config.#parseSha256(r.optional('MMDB_SHA256'), 'MMDB_SHA256');
     return new Config({
       port: r.port('PORT', 3012),
       host: r.optional('HOST') || '0.0.0.0',
@@ -71,10 +77,14 @@ export class Config {
       bodyLimit: r.integer('BODY_LIMIT', 2_097_152, { min: 1_024 }),
       dbPath: r.optional('DB_PATH') || './data/geo.db',
       dbBackupDir: r.optional('DB_BACKUP_DIR') || undefined,
-      mmdbPath: r.optional('MMDB_PATH'),
+      mmdbPath,
       mmdbMaxAgeDays: r.integer('MMDB_MAX_AGE_DAYS', 60, { min: 0, max: 3650 }),
       asnMmdbPath: r.optional('ASN_MMDB_PATH'),
-      mmdbSha256: Config.#parseSha256(r.optional('MMDB_SHA256'), 'MMDB_SHA256'),
+      mmdbSha256,
+      mmdbRefresh: Config.#parseRefresh(r, mmdbPath, mmdbSha256),
+      allowInsecureUrls: r.boolean('ALLOW_INSECURE_URLS', false),
+      ipFlagsFile: r.optional('IP_FLAGS_FILE'),
+      tzFile: r.optional('TZ_FILE'),
       asnMmdbSha256: Config.#parseSha256(r.optional('ASN_MMDB_SHA256'), 'ASN_MMDB_SHA256'),
       apiKeys: Config.#parseApiKeys(r.required('GEO_API_KEYS')),
       rateLimitMax: r.integer('RATE_LIMIT_MAX', 3_000, { min: 1 }),
@@ -93,6 +103,24 @@ export class Config {
   static #parseApiKeys(raw) {
     return parseApiKeys(raw, 'GEO_API_KEYS', { roles: Config.ROLES, minSecretLength: Config.MIN_SECRET_LENGTH })
       .map(({ id, secret, role }) => ({ id, secret, role: /** @type {KeyRole} */ (role) }));
+  }
+
+  /**
+   * `MMDB_REFRESH_URL` + `MMDB_REFRESH_SHA256_URL` (both or neither, https unless
+   * `ALLOW_INSECURE_URLS=true`) + `MMDB_REFRESH_HOURS`. Needs `MMDB_PATH` (the file it replaces) and
+   * excludes `MMDB_SHA256` (a pinned digest would reject every new release).
+   * @param {EnvReader} r @param {string} mmdbPath @param {string|null} mmdbSha256
+   * @returns {{ url: string, sha256Url: string, everyHours: number }|null}
+   */
+  static #parseRefresh(r, mmdbPath, mmdbSha256) {
+    const url = r.url('MMDB_REFRESH_URL');
+    const sha256Url = r.url('MMDB_REFRESH_SHA256_URL');
+    const everyHours = r.integer('MMDB_REFRESH_HOURS', 24, { min: 1, max: 480 });
+    if (Boolean(url) !== Boolean(sha256Url)) throw new ConfigError('MMDB_REFRESH_URL and MMDB_REFRESH_SHA256_URL must be set together');
+    if (!url) return null;
+    if (!mmdbPath) throw new ConfigError('MMDB_REFRESH_URL needs MMDB_PATH (the file it downloads to)');
+    if (mmdbSha256) throw new ConfigError('MMDB_REFRESH_URL and MMDB_SHA256 exclude each other: a pinned digest would reject every refreshed file');
+    return { url, sha256Url, everyHours };
   }
 
   /** Optional 64-hex-char SHA-256 digest, lower-cased; empty string means "not configured". @param {string} raw @param {string} envName */

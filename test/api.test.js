@@ -145,7 +145,7 @@ test('API: /v1/info', async (t) => {
     service: 'atc-geo',
     version: pkgVersion,
     apiVersion: 'v1',
-    capabilities: ['ip-lookup', 'phone-normalize', 'distance', 'place-search', 'manual-reload'],
+    capabilities: ['ip-lookup', 'phone-normalize', 'distance', 'place-search', 'manual-reload', 'ip-cidr', 'reverse', 'place-name-search'],
     schemaVersion: body.schemaVersion,
     serviceCore: body.serviceCore,
   });

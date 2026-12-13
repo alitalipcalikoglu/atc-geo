@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { Config } from '../src/config.js';
 import { Database } from '../src/db.js';
+import { IpFlags } from '../src/domain/ip-flags.js';
 import { IpLookup } from '../src/domain/ip-lookup.js';
+import { TimezoneLocator } from '../src/domain/timezone-locator.js';
 import { Phone } from '../src/domain/phone.js';
 import { PlacesService } from '../src/domain/places-service.js';
 import { Reference } from '../src/domain/reference.js';
@@ -45,6 +47,28 @@ export function openTestMmdb(path) {
 
 export const reference = Reference.load();
 
+/** In-memory text "files" for IP_FLAGS_FILE / TZ_FILE by name; tests add their own. @type {Map<string, string>} */
+export const TEST_FILES = new Map([
+  ['flags.csv', '# test list\ncidr,flag\n81.0.0.0/8,hosting\n81.5.0.0/16,vpn\n2a02:6b8::/32,tor\n8.8.8.8,proxy\n'],
+  ['tz.geojson', JSON.stringify({
+    type: 'FeatureCollection',
+    features: [
+      // A box around Istanbul with a hole (the hole is "sea" for the test).
+      { type: 'Feature', properties: { tzid: 'Europe/Istanbul' }, geometry: { type: 'Polygon', coordinates: [[[26, 36], [45, 36], [45, 42.5], [26, 42.5], [26, 36]], [[30, 38], [31, 38], [31, 39], [30, 39], [30, 38]]] } },
+      // Overlapping smaller polygon wins where both cover a point.
+      { type: 'Feature', properties: { tzid: 'Asia/Nicosia' }, geometry: { type: 'MultiPolygon', coordinates: [[[[32, 34.5], [34.6, 34.5], [34.6, 36.5], [32, 36.5], [32, 34.5]]]] } },
+      { type: 'Feature', properties: { tzid: 'Europe/Berlin' }, geometry: { type: 'Polygon', coordinates: [[[5.8, 47.2], [15.1, 47.2], [15.1, 55.1], [5.8, 55.1], [5.8, 47.2]]] } },
+    ],
+  })],
+]);
+
+/** @param {string} path */
+export function readTestFile(path) {
+  const text = TEST_FILES.get(path);
+  if (text === undefined) throw new Error(`ENOENT: no such file, open '${path}'`);
+  return text;
+}
+
 /** The service's own version, as `readServiceVersion` would resolve it in production. */
 export const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -56,9 +80,13 @@ export function testService(overrides) {
   const collections = new CollectionStore(db);
   const placeStore = new PlaceStore(db);
   const places = new PlacesService({ db, collections, places: placeStore, options: config, now: () => clock.t });
-  const ipLookup = new IpLookup({ reference, paths: config, open: openTestMmdb });
+  const flags = new IpFlags({ path: config.ipFlagsFile, read: readTestFile });
+  flags.reload();
+  const timezones = new TimezoneLocator({ path: config.tzFile, read: readTestFile });
+  timezones.reload();
+  const ipLookup = new IpLookup({ reference, paths: config, open: openTestMmdb, flags });
   ipLookup.tryLoad();
-  return { config, db, collections, placeStore, places, ipLookup, reference, phone: new Phone(reference), clock, version };
+  return { config, db, collections, placeStore, places, ipLookup, flags, timezones, reference, phone: new Phone(reference), clock, version };
 }
 
 /** Fully wired Fastify app. @param {Record<string, string>} [overrides] @param {object} [deps] Extra constructor deps, e.g. an AuditClient. */

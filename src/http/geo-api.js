@@ -20,6 +20,8 @@ import { AuditMetrics } from '../audit-metrics.js';
 /** HTTP surface: lookups and reference data (read role), collections, places and database reload (write). */
 export class GeoApi {
   static READY_CACHE_MS = 10_000;
+  static CAPABILITIES = ['ip-lookup', 'phone-normalize', 'distance', 'place-search', 'manual-reload', 'ip-cidr', 'reverse', 'place-name-search'];
+  static MAX_CIDRS = 100;
 
   /**
    * @param {object} deps
@@ -34,9 +36,17 @@ export class GeoApi {
    * @param {string} deps.version
    * @param {import('../types.js').Logger} [deps.logger]
    * @param {import('@atc-web/atc-service-core/audit').AuditClient} [deps.audit]
+   * @param {import('../domain/ip-flags.js').IpFlags} [deps.flags]
+   * @param {import('../domain/timezone-locator.js').TimezoneLocator} [deps.timezones]
+   * @param {import('../domain/mmdb-refresher.js').MmdbRefresher|null} [deps.refresher]
    */
-  constructor({ config, audit, ipLookup, reference, phone, places, collections, placeStore, db, version, logger }) {
+  constructor({ config, audit, ipLookup, reference, phone, places, collections, placeStore, db, version, logger, flags, timezones, refresher = null }) {
     this.config = config;
+    this.flags = flags;
+    this.timezones = timezones;
+    this.refresher = refresher;
+    /** `/v1/info` capabilities; the conditional ones follow what is loaded ({@link syncCapabilities}). */
+    this.capabilities = [...GeoApi.CAPABILITIES];
     this.audit = audit;
     this.ipLookup = ipLookup;
     this.reference = reference;
@@ -54,13 +64,38 @@ export class GeoApi {
 
   /** @returns {Promise<FastifyInstance>} */
   /** Age of the IP database for `/ready`: it stays ready when old (a stale database still answers), but says so. */
-  /** @param {string} cursor @returns {[string, string]} */
-  static #after(cursor) {
+  /**
+   * Decode an opaque keyset cursor: base64url JSON array of `size` strings.
+   * @template {number} N
+   * @param {string} cursor @param {N} size
+   * @returns {N extends 3 ? [string, string, string] : [string, string]}
+   */
+  static #after(cursor, size) {
     try {
       const v = JSON.parse(Buffer.from(cursor, 'base64url').toString());
-      if (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string')) return /** @type {[string, string]} */ (v);
+      if (Array.isArray(v) && v.length === size && v.every((x) => typeof x === 'string')) return /** @type {any} */ (v);
     } catch { /* falls through */ }
     throw new GeoError('INVALID_CURSOR', 'invalid cursor');
+  }
+
+  /** @param {string[]} keys */
+  static #cursor(keys) {
+    return Buffer.from(JSON.stringify(keys)).toString('base64url');
+  }
+
+  /**
+   * Bring the conditional capabilities in line with what is loaded: `timezone-lookup` with time
+   * zone polygons, `ip-flags` with a flags file, `mmdb-refresh` with a refresh URL. The array is
+   * the one `/v1/info` serves, so a SIGHUP that loads (or a failed start that never loaded) shows.
+   */
+  syncCapabilities() {
+    const want = [...GeoApi.CAPABILITIES, ...(this.timezones?.available ? ['timezone-lookup'] : []), ...(this.flags?.data ? ['ip-flags'] : []), ...(this.refresher ? ['mmdb-refresh'] : [])];
+    this.capabilities.splice(0, this.capabilities.length, ...want);
+  }
+
+  /** `/v1/database`: the IP databases plus the refresh schedule, the flags list and the time zone polygons. */
+  #databaseInfo() {
+    return { ...this.ipLookup.info(), refresh: this.refresher?.info() ?? { enabled: false }, flags: this.flags?.info() ?? null, timezones: this.timezones?.info() ?? null };
   }
 
   #ipDatabaseState() {
@@ -99,10 +134,11 @@ export class GeoApi {
     }, { cacheMs: GeoApi.READY_CACHE_MS, extra: () => ({ ipDatabase: this.#ipDatabaseState() }) });
     this.invalidateReady = invalidate;
     registerOpenApi(app, new URL('../../openapi.yaml', import.meta.url));
+    this.syncCapabilities();
     registerInfo(app, {
       service: 'atc-geo',
       version: this.version,
-      capabilities: ['ip-lookup', 'phone-normalize', 'distance', 'place-search', 'manual-reload'],
+      capabilities: this.capabilities,
       schemaVersion: this.db.schemaVersion,
     });
     await app.register((api) => this.#registerV1(api), { prefix: '/v1' });
@@ -138,12 +174,22 @@ export class GeoApi {
       const l = lang(request, b.lang);
       return { items: b.ips.map((ip) => ({ ip, ...attempt(() => this.ipLookup.lookup(ip, l)) })) };
     });
-    api.get('/database', read, async () => this.ipLookup.info());
+    // More than MAX_CIDRS is 413 whatever else the body holds, so the check runs before validation.
+    const cidrCap = async (/** @type {FastifyRequest} */ request) => {
+      const b = /** @type {{ cidrs?: unknown }|null} */ (request.body);
+      if (b && Array.isArray(b.cidrs) && b.cidrs.length > GeoApi.MAX_CIDRS) throw new GeoError('BATCH_TOO_LARGE', `at most ${GeoApi.MAX_CIDRS} networks per request`);
+    };
+    api.post('/ip/cidr', { preValidation: [ApiKeyAuth.require('read'), cidrCap], schema: { body: Schemas.cidrBatch } }, async (request) => {
+      const b = /** @type {{ cidrs: string[], lang?: string }} */ (request.body);
+      const l = lang(request, b.lang);
+      return { items: b.cidrs.map((cidr) => ({ cidr, ...attempt(() => this.ipLookup.lookupCidr(cidr, l)) })) };
+    });
+    api.get('/database', read, async () => this.#databaseInfo());
     api.post('/database/reload', { config: { audit: AuditClient.route('atc-geo.database.reload', () => null, (_r, b) => ({ type: b?.city?.type ?? null })) }, ...write }, async () => {
       const outcome = this.ipLookup.reload();
       this.invalidateReady(); // force the next /ready to re-check rather than serve a cached verdict from before the reload
       if (!outcome.ok) throw new GeoError('DATABASE_RELOAD_FAILED', `IP database failed to reload: ${outcome.error}`);
-      return this.ipLookup.info();
+      return this.#databaseInfo();
     });
 
     // ---- reference
@@ -155,6 +201,15 @@ export class GeoApi {
     api.get('/currencies', { ...read, schema: { querystring: Schemas.langQuery } }, async (request) => ({ items: ref.currencies(lang(request)), nextCursor: null }));
     api.get('/currencies/:code', { ...read, schema: { params: Schemas.codeParams, querystring: Schemas.langQuery } }, async (request) => ({ currency: ref.currency(/** @type {{ code: string }} */ (request.params).code, lang(request)) }));
     api.get('/timezones', { ...read, schema: { querystring: Schemas.timezonesQuery } }, async (request) => { const q = query(request); return { items: ref.timezones({ country: q.country, q: q.q }, Date.now(), lang(request)), nextCursor: null }; });
+    api.get('/timezone', { ...read, schema: { querystring: Schemas.timezoneQuery } }, async (request) => {
+      const q = query(request);
+      const p = GeoPoint.validate(q.lat, q.lon);
+      if (!this.timezones) throw new GeoError('TIMEZONE_UNAVAILABLE', 'no time zone polygons configured (TZ_FILE)');
+      const { zone, source } = this.timezones.locate(p);
+      let view = null;
+      try { view = ref.timezone(zone, Date.now(), lang(request)); } catch (err) { if (!(err instanceof GeoError)) throw err; }
+      return { lat: p.lat, lon: p.lng, zone, source, timezone: view };
+    });
     api.get('/timezones/*', { ...read, schema: { querystring: Schemas.langQuery } }, async (request) => ({ timezone: ref.timezone(/** @type {{ '*': string }} */ (request.params)['*'], Date.now(), lang(request)) }));
     api.get('/phone', { ...read, schema: { querystring: Schemas.phoneQuery } }, async (request) => { const q = query(request); return this.phone.normalize(/** @type {string} */ (q.number), { country: q.country }); });
     api.post('/phone/batch', { ...read, schema: { body: Schemas.phoneBatch } }, async (request) => {
@@ -171,6 +226,15 @@ export class GeoApi {
     });
 
     // ---- places
+    api.get('/reverse', { ...read, schema: { querystring: Schemas.reverseQuery } }, async (request) => {
+      const q = query(request);
+      return this.places.reverse(GeoPoint.validate(q.lat, q.lon), { collection: q.collection, limit: q.limit ? Number(q.limit) : undefined });
+    });
+    api.get('/places/search', { ...read, schema: { querystring: Schemas.placeSearchQuery } }, async (request) => {
+      const q = query(request);
+      const r = this.places.search(/** @type {string} */ (q.q), { collection: q.collection, limit: q.limit ? Number(q.limit) : undefined, after: q.cursor ? GeoApi.#after(q.cursor, 3) : undefined });
+      return { q: r.q, items: r.items, nextCursor: r.next ? GeoApi.#cursor(r.next) : null };
+    });
     const view = (/** @type {import('../types.js').CollectionRow} */ c, /** @type {Map<string, number>} */ counts) => Views.collection(c, counts.get(c.name) ?? 0);
     api.get('/collections', read, async () => { const counts = this.collections.counts(); return { items: this.collections.all().map((c) => view(c, counts)), nextCursor: null }; });
     api.post('/collections', { config: { idempotent: true, audit: AuditClient.route('atc-geo.collection.create', (_r, b) => ({ type: 'collection', id: b.collection.name })) }, ...write, schema: { body: Schemas.createCollection } }, async (request, reply) => {
@@ -188,10 +252,10 @@ export class GeoApi {
       const n = name(request);
       this.collections.require(n);
       const limit = Number(q.limit ?? 50);
-      const rows = this.placeStore.list(n, limit + 1, q.cursor ? GeoApi.#after(q.cursor) : undefined);
+      const rows = this.placeStore.list(n, limit + 1, q.cursor ? GeoApi.#after(q.cursor, 2) : undefined);
       const page = rows.slice(0, limit);
       const last = page[page.length - 1];
-      return { items: page.map(PlacesService.view), total: this.placeStore.count(n), nextCursor: rows.length > limit ? Buffer.from(JSON.stringify([last.name, last.id])).toString('base64url') : null };
+      return { items: page.map(PlacesService.view), total: this.placeStore.count(n), nextCursor: rows.length > limit ? GeoApi.#cursor([last.name, last.id]) : null };
     });
     api.get('/collections/:name/places/:id', { ...read, schema: { params: Schemas.placeParams } }, async (request) => ({ place: PlacesService.view(this.places.get(name(request), /** @type {{ id: string }} */ (request.params).id)) }));
     api.delete('/collections/:name/places/:id', { config: { audit: AuditClient.route('atc-geo.place.delete', (r) => ({ type: 'place', id: /** @type {any} */ (r.params).id }), (r) => ({ collection: /** @type {any} */ (r.params).name })) }, ...write, schema: { params: Schemas.placeParams } }, async (request, reply) => { this.places.remove(name(request), /** @type {{ id: string }} */ (request.params).id); return reply.code(204).send(); });
@@ -205,7 +269,7 @@ export class GeoApi {
     api.get('/stats', read, async () => {
       const counts = this.collections.counts();
       const items = this.collections.all().map((c) => view(c, counts));
-      return { database: this.ipLookup.info(), countries: ref.all.length, collections: items.length, places: this.placeStore.total(), dbBytes: this.db.sizeBytes(), items: items.map((c) => ({ name: c.name, places: c.places, updatedAt: c.updatedAt })) };
+      return { database: this.#databaseInfo(), countries: ref.all.length, collections: items.length, places: this.placeStore.total(), dbBytes: this.db.sizeBytes(), items: items.map((c) => ({ name: c.name, places: c.places, updatedAt: c.updatedAt })) };
     });
   }
 
@@ -225,6 +289,18 @@ export class GeoApi {
         '# HELP geo_database_build_epoch Build time of the loaded IP database, seconds since epoch (0 when none).',
         '# TYPE geo_database_build_epoch gauge',
         `geo_database_build_epoch ${info.city?.buildEpoch ?? 0}`,
+        '# HELP geo_mmdb_built_at Build time of the loaded city database, seconds since epoch (0 when none).',
+        '# TYPE geo_mmdb_built_at gauge',
+        `geo_mmdb_built_at ${info.city?.buildEpoch ?? 0}`,
+        '# HELP geo_mmdb_refresh_total MMDB_REFRESH_URL runs since process start, by result (updated, unchanged, failed).',
+        '# TYPE geo_mmdb_refresh_total counter',
+        ...(this.refresher ? Object.entries(this.refresher.counts).map(([k, v]) => `geo_mmdb_refresh_total{result="${k}"} ${v}`) : []),
+        '# HELP geo_ip_flags_entries Networks loaded from IP_FLAGS_FILE.',
+        '# TYPE geo_ip_flags_entries gauge',
+        `geo_ip_flags_entries ${this.flags?.data?.entries ?? 0}`,
+        '# HELP geo_timezone_polygons Time zone polygons loaded from TZ_FILE.',
+        '# TYPE geo_timezone_polygons gauge',
+        `geo_timezone_polygons ${this.timezones?.index?.polygons.length ?? 0}`,
         '# HELP geo_database_stale 1 when the IP database is older than MMDB_MAX_AGE_DAYS.',
         '# TYPE geo_database_stale gauge',
         `geo_database_stale ${this.#ipDatabaseState().stale ? 1 : 0}`,

@@ -29,6 +29,10 @@
  * @property {string} asnMmdbPath     Optional ASN database.
  * @property {string|null} mmdbSha256     Expected SHA-256 of `mmdbPath`'s bytes; null = not checked.
  * @property {string|null} asnMmdbSha256  Expected SHA-256 of `asnMmdbPath`'s bytes; null = not checked.
+ * @property {{ url: string, sha256Url: string, everyHours: number }|null} mmdbRefresh  Periodic download of `mmdbPath`; null = off.
+ * @property {boolean} allowInsecureUrls  `ALLOW_INSECURE_URLS`: plain http for outbound URLs (local installs only).
+ * @property {string} ipFlagsFile  CSV of `cidr,flag`; empty = no flags.
+ * @property {string} tzFile       GeoJSON time zone polygons; empty = no `/v1/timezone`.
  * @property {ApiKey[]} apiKeys
  * @property {number} rateLimitMax
  * @property {number} maxBatch

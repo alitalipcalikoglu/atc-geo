@@ -30,6 +30,7 @@ gcurl "$GEO/v1/ip/81.5.6.7?lang=tr"
 - `region`, `city`, `postal`, `location` and `accuracyKm` exist with City databases; Country databases return `null` for them.
 - `timezone` comes from the database, or from the reference table when the country has exactly one zone.
 - `asn` is filled when `ASN_MMDB_PATH` is set.
+- `flags` lists the operator network flags (`vpn`, `hosting`, `tor`, `proxy`) of every `IP_FLAGS_FILE` range containing the address; `[]` without a file. See [ip-flags.md](ip-flags.md).
 - `lang` picks localized names when the database carries them (GeoLite2 ships de, en, es, fr, ja, pt-BR, ru, zh-CN) and for the country name through ICU; English is the fallback.
 - IPv6 addresses work the same; IPv4-mapped IPv6 (`::ffff:81.5.6.7`) is normalized to IPv4.
 

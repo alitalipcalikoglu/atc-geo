@@ -102,13 +102,49 @@ export class IpAddress {
    * @param {number} prefixLength
    */
   static network(ip, prefixLength) {
+    const m = IpAddress.mask(ip, prefixLength);
+    return `${m.text}/${m.prefixLength}`;
+  }
+
+  /**
+   * The address masked to `prefixLength` bits, with the prefix counted over the address family
+   * (0-32 for IPv4, 0-128 for IPv6). For IPv4 a prefix above 32 is taken as counted over the
+   * 16-byte mapped form (96 + n).
+   * @param {{ version: 4|6, bytes: Uint8Array }} ip
+   * @param {number} prefixLength
+   * @returns {{ version: 4|6, bytes: Uint8Array, text: string, prefixLength: number }}
+   */
+  static mask(ip, prefixLength) {
     const masked = new Uint8Array(ip.bytes);
     const bits = ip.version === 4 && prefixLength <= 32 ? prefixLength + 96 : prefixLength;
     for (let i = 0; i < 16; i++) {
       const keep = Math.max(0, Math.min(8, bits - i * 8));
       masked[i] &= keep === 8 ? 0xff : (0xff << (8 - keep)) & 0xff;
     }
-    const v4Prefix = prefixLength > 32 ? prefixLength - 96 : prefixLength;
-    return ip.version === 4 ? `${Array.from(masked.slice(12)).join('.')}/${v4Prefix}` : `${IpAddress.format6(masked)}/${prefixLength}`;
+    if (ip.version === 4) return { version: 4, bytes: masked, text: Array.from(masked.slice(12)).join('.'), prefixLength: prefixLength > 32 ? prefixLength - 96 : prefixLength };
+    return { version: 6, bytes: masked, text: IpAddress.format6(masked), prefixLength };
+  }
+
+  /**
+   * `a.b.c.d/n` or `x::/n`; a bare address is a host route (/32, /128). Host bits are cleared, so
+   * `81.5.6.7/8` is the network `81.0.0.0/8`. An IPv4-mapped IPv6 CIDR (`::ffff:1.2.3.0/120`) is
+   * the IPv4 network it maps (`1.2.3.0/24`).
+   * @param {string} text
+   * @returns {{ version: 4|6, bytes: Uint8Array, text: string, prefixLength: number }|null}
+   */
+  static parseCidr(text) {
+    const s = String(text).trim();
+    const slash = s.indexOf('/');
+    const addr = slash < 0 ? s : s.slice(0, slash);
+    const prefixText = slash < 0 ? null : s.slice(slash + 1);
+    if (prefixText !== null && !/^\d{1,3}$/.test(prefixText)) return null;
+    const ip = IpAddress.parse(addr);
+    if (!ip) return null;
+    const mapped = ip.version === 4 && addr.includes(':');
+    const max = ip.version === 4 && !mapped ? 32 : 128;
+    let prefix = prefixText === null ? max : Number(prefixText);
+    if (prefix > max) return null;
+    if (mapped) { if (prefix < 96) return null; prefix -= 96; }
+    return IpAddress.mask(ip, prefix);
   }
 }

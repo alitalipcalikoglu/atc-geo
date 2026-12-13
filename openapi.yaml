@@ -253,11 +253,100 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 
+  /v1/ip/cidr:
+    post:
+      operationId: atc-geo.ip.lookupCidr
+      summary: Look up networks (CIDR)
+      description: >-
+        Up to 100 networks per call (fixed; `MAX_BATCH` does not apply). More than 100 is
+        `413 BATCH_TOO_LARGE`, checked before the body is validated. Host bits are cleared
+        (`81.5.6.7/16` is `81.5.0.0/16`), the network address is looked up like `GET /v1/ip/{ip}`,
+        and the answer names the database record it hit (`matchedNetwork`) and whether the
+        requested range is wider than that record (`spansMultiple`). A bare address is a host
+        route. Per-item errors (`INVALID_CIDR`, `DATABASE_UNAVAILABLE`) are reported inside the
+        200, like `/v1/ip/batch`.
+      tags: [ip]
+      x-required-role: read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CidrBatchRequest'
+      responses:
+        '200':
+          description: One entry per input network, in order.
+          headers:
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CidrBatchResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/BatchTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/timezone:
+    get:
+      operationId: atc-geo.timezone.locate
+      summary: Time zone of a coordinate
+      description: >-
+        Point in polygon over `TZ_FILE` (GeoJSON, `properties.tzid`). A point no polygon covers
+        gets the nautical zone of its longitude (`source: nautical`, e.g. `Etc/GMT+2`). Without a
+        loaded file: `503 TIMEZONE_UNAVAILABLE`, and `/v1/info` omits `timezone-lookup`.
+      tags: [reference]
+      x-required-role: read
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: string, pattern: '^-?\d{1,3}(\.\d+)?$' }
+        - name: lon
+          in: query
+          required: true
+          schema: { type: string, pattern: '^-?\d{1,3}(\.\d+)?$' }
+        - $ref: '#/components/parameters/Lang'
+      responses:
+        '200':
+          description: The zone.
+          headers:
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimezoneLocateResult'
+        '400':
+          $ref: '#/components/responses/InvalidCoordinates'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/TimezoneUnavailable'
+
   /v1/database:
     get:
       operationId: atc-geo.database.getInfo
       summary: Current IP database status
-      description: Whether a city/ASN database is loaded, its metadata, when it was loaded, and lookup counters since process start.
+      description: >-
+        Whether a city/ASN database is loaded, its metadata, when it was loaded, lookup counters
+        since process start, the refresh schedule and runs (`MMDB_REFRESH_URL`), the network flags
+        list (`IP_FLAGS_FILE`) and the time zone polygons (`TZ_FILE`).
       tags: [database]
       x-required-role: read
       responses:
@@ -1174,6 +1263,130 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 
+  /v1/reverse:
+    get:
+      operationId: atc-geo.places.reverse
+      summary: The nearest places to a coordinate
+      description: >-
+        Across every collection, or one with `collection`. The search box widens through 1, 5, 25,
+        100, 500 … km up to `MAX_RADIUS_KM` until `limit` places lie within the radius
+        (`searchedKm` is where it stopped); places beyond `MAX_RADIUS_KM` are never returned. A
+        top-N, not a page: no cursor.
+      tags: [places]
+      x-required-role: read
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: string, pattern: '^-?\d{1,3}(\.\d+)?$' }
+        - name: lon
+          in: query
+          required: true
+          schema: { type: string, pattern: '^-?\d{1,3}(\.\d+)?$' }
+        - name: collection
+          in: query
+          schema: { type: string, pattern: '^[a-z0-9]+([.\-_][a-z0-9]+)*$', maxLength: 80 }
+        - name: limit
+          in: query
+          schema: { type: string, pattern: '^([1-9]|10)$' }
+          description: 1-10, default 1.
+      responses:
+        '200':
+          description: Nearest first.
+          headers:
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, searchedKm, items]
+                properties:
+                  from: { $ref: '#/components/schemas/Point' }
+                  searchedKm: { type: number }
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReversePlace'
+        '400':
+          $ref: '#/components/responses/InvalidCoordinates'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CollectionNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/places/search:
+    get:
+      operationId: atc-geo.places.search
+      summary: Places whose name starts with a prefix
+      description: >-
+        Names and `q` are compared in a search form (accents dropped, lower-cased, Turkish dotless
+        i folded, spaces collapsed); matching is on the start of the whole name. Ordered by search
+        form, collection, id; keyset-paged with an opaque cursor (`400 INVALID_CURSOR` for any
+        other value). `q` with no letter or digit after normalisation is `400 INVALID_QUERY`.
+      tags: [places]
+      x-required-role: read
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: collection
+          in: query
+          schema: { type: string, pattern: '^[a-z0-9]+([.\-_][a-z0-9]+)*$', maxLength: 80 }
+        - name: limit
+          in: query
+          schema: { type: string, pattern: '^([1-9]|[1-9][0-9]|100)$' }
+          description: 1-100, default 20.
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 1200 }
+      responses:
+        '200':
+          description: One page.
+          headers:
+            X-Content-Type-Options:
+              $ref: '#/components/headers/XContentTypeOptions'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [q, items, nextCursor]
+                properties:
+                  q: { type: string, description: The search form of the query. }
+                  nextCursor: { type: ["string", "null"] }
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - type: object
+                          required: [collection]
+                          properties:
+                            collection: { type: string }
+                        - $ref: '#/components/schemas/PlaceView'
+        '400':
+          description: Validation failed, `INVALID_QUERY` or `INVALID_CURSOR`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/CollectionNotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
   /v1/stats:
     get:
       operationId: atc-geo.stats.get
@@ -1483,6 +1696,19 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
           example:
             error: { code: DATABASE_UNAVAILABLE, message: 'no IP database configured (MMDB_PATH)' }
+    TimezoneUnavailable:
+      description: No time zone polygons are loaded (`TZ_FILE` unset, or it failed to load).
+      headers:
+        X-Content-Type-Options:
+          $ref: '#/components/headers/XContentTypeOptions'
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error: { code: TIMEZONE_UNAVAILABLE, message: 'no time zone polygons configured (TZ_FILE)' }
     DatabaseReloadFailed:
       description: The reload attempt failed checksum verification, opening or validation; the previously loaded database (if any) is untouched and still serving.
       headers:
@@ -1524,12 +1750,13 @@ components:
             code:
               type: string
               description: >-
-                Stable machine-readable error code: `VALIDATION_FAILED`, `INVALID_IP`, `INVALID_COORDINATES`,
-                `INVALID_PHONE`, `INVALID_PLACE`, `INVALID_CURSOR` (400); `UNAUTHORIZED` (401); `FORBIDDEN` (403);
-                `COUNTRY_NOT_FOUND`, `CURRENCY_NOT_FOUND`, `TIMEZONE_NOT_FOUND`, `COLLECTION_NOT_FOUND`,
-                `PLACE_NOT_FOUND`, `NOT_FOUND` (unknown route, 404); `COLLECTION_EXISTS`, `DATABASE_RELOAD_FAILED`,
-                `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS` (409); `BATCH_TOO_LARGE` (413); `RATE_LIMITED`
-                (429); `DATABASE_UNAVAILABLE` (503).
+                Stable machine-readable error code: `VALIDATION_FAILED`, `INVALID_IP`, `INVALID_CIDR`,
+                `INVALID_COORDINATES`, `INVALID_PHONE`, `INVALID_PLACE`, `INVALID_QUERY`, `INVALID_CURSOR` (400);
+                `UNAUTHORIZED` (401); `FORBIDDEN` (403); `COUNTRY_NOT_FOUND`, `CURRENCY_NOT_FOUND`,
+                `TIMEZONE_NOT_FOUND`, `COLLECTION_NOT_FOUND`, `PLACE_NOT_FOUND`, `NOT_FOUND` (unknown route, 404);
+                `COLLECTION_EXISTS`, `DATABASE_RELOAD_FAILED`, `IDEMPOTENCY_MISMATCH`, `IDEMPOTENCY_IN_PROGRESS`
+                (409); `BATCH_TOO_LARGE` (413); `RATE_LIMITED` (429); `DATABASE_UNAVAILABLE`,
+                `TIMEZONE_UNAVAILABLE` (503).
             message:
               type: string
             details:
@@ -1578,7 +1805,11 @@ components:
         capabilities:
           type: array
           items: { type: string }
-          example: [ip-lookup, phone-normalize, distance, place-search, manual-reload]
+          description: >-
+            Always ip-lookup, phone-normalize, distance, place-search, manual-reload, ip-cidr, reverse,
+            place-name-search; timezone-lookup while TZ_FILE polygons are loaded, ip-flags while an
+            IP_FLAGS_FILE list is loaded, mmdb-refresh with MMDB_REFRESH_URL.
+          example: [ip-lookup, phone-normalize, distance, place-search, manual-reload, ip-cidr, reverse, place-name-search, timezone-lookup]
         schemaVersion:
           type: integer
           description: geo's SQLite schema version (PRAGMA user_version).
@@ -1607,17 +1838,21 @@ components:
         currency: { type: ["string", "null"] }
     IpLookupResult:
       type: object
-      required: [ip, version, kind, found, network, country, registeredCountry, continent, region, city, postal, location, timezone, asn, source]
+      required: [ip, version, kind, flags, found, network, country, registeredCountry, continent, region, city, postal, location, timezone, asn, source]
       properties:
         ip: { type: string }
         version: { type: integer, enum: [4, 6] }
         kind:
           type: string
           enum: [public, private, loopback, link-local, multicast, reserved, unspecified]
+        flags:
+          type: array
+          items: { type: string, enum: [vpn, hosting, tor, proxy] }
+          description: Flags of every `IP_FLAGS_FILE` range containing the address, in this order; empty without a file.
         found:
           type: boolean
           description: False for a special-range address, or a public address not covered by the loaded database.
-        network: { type: ["string", "null"], description: CIDR of the matched record, e.g. "1.1.1.0/24". }
+        network: { type: ["string", "null"], description: 'CIDR of the matched record, the address masked to its prefix, e.g. "1.1.1.0/24".' }
         country:
           anyOf:
             - $ref: '#/components/schemas/IpCountry'
@@ -1711,6 +1946,66 @@ components:
           items:
             $ref: '#/components/schemas/IpBatchItem'
 
+    CidrBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [cidrs]
+      properties:
+        cidrs:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 2, maxLength: 64 }
+        lang:
+          type: string
+          minLength: 2
+          maxLength: 35
+          pattern: '^[A-Za-z0-9-]+$'
+    CidrResult:
+      type: object
+      required: [network, address, prefixLength, matchedNetwork, spansMultiple, lookup]
+      properties:
+        network: { type: string, description: 'The requested CIDR with host bits cleared, e.g. "81.5.0.0/16".' }
+        address: { type: string, description: The network address that was looked up. }
+        prefixLength: { type: integer }
+        matchedNetwork: { type: ["string", "null"], description: The database record that answered; null when not covered. }
+        spansMultiple: { type: boolean, description: True when the requested range is wider than the matched record. }
+        lookup: { $ref: '#/components/schemas/IpLookupResult' }
+    CidrBatchItem:
+      type: object
+      required: [cidr, ok]
+      properties:
+        cidr: { type: string }
+        ok: { type: boolean }
+        result:
+          $ref: '#/components/schemas/CidrResult'
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [INVALID_CIDR, DATABASE_UNAVAILABLE] }
+            message: { type: string }
+    CidrBatchResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CidrBatchItem'
+    TimezoneLocateResult:
+      type: object
+      required: [lat, lon, zone, source, timezone]
+      properties:
+        lat: { type: number }
+        lon: { type: number }
+        zone: { type: string, description: IANA zone name from the polygon's tzid, or the nautical zone. }
+        source: { type: string, enum: [polygon, nautical] }
+        timezone:
+          anyOf:
+            - $ref: '#/components/schemas/TimezoneView'
+            - type: "null"
+          description: Same view as /v1/timezones/{name}; null when ICU does not know the zone.
     MmdbInfo:
       type: object
       required: [type, buildEpoch, builtAt, ipVersion, nodeCount, recordSize, languages, description, path, sizeBytes, modifiedAt]
@@ -1732,8 +2027,46 @@ components:
         modifiedAt: { type: ["string", "null"], format: date-time }
     DatabaseInfo:
       type: object
-      required: [configured, loaded, error, loadedAt, city, asn, lookups]
+      required: [configured, loaded, error, loadedAt, city, asn, lookups, refresh, flags, timezones]
       properties:
+        refresh:
+          type: object
+          required: [enabled]
+          description: '`{ enabled: false }` without MMDB_REFRESH_URL.'
+          properties:
+            enabled: { type: boolean }
+            everyHours: { type: integer }
+            running: { type: boolean }
+            lastAttemptAt: { type: ["string", "null"], format: date-time }
+            lastResult: { type: ["string", "null"], enum: [updated, unchanged, failed, null] }
+            lastError: { type: ["string", "null"] }
+            lastSuccessAt: { type: ["string", "null"], format: date-time }
+            nextAt: { type: ["string", "null"], format: date-time }
+            runs:
+              type: object
+              properties:
+                updated: { type: integer }
+                unchanged: { type: integer }
+                failed: { type: integer }
+        flags:
+          type: ["object", "null"]
+          properties:
+            configured: { type: boolean }
+            loaded: { type: boolean }
+            entries: { type: integer }
+            byFlag: { type: ["object", "null"] }
+            loadedAt: { type: ["string", "null"], format: date-time }
+            modifiedAt: { type: ["string", "null"], format: date-time }
+            error: { type: ["string", "null"] }
+        timezones:
+          type: ["object", "null"]
+          properties:
+            configured: { type: boolean }
+            loaded: { type: boolean }
+            zones: { type: integer }
+            polygons: { type: integer }
+            loadedAt: { type: ["string", "null"], format: date-time }
+            error: { type: ["string", "null"] }
         configured: { type: boolean, description: Whether MMDB_PATH is set. }
         loaded: { type: boolean }
         error: { type: ["string", "null"], description: Message from the last failed load/reload attempt. }
@@ -1908,6 +2241,13 @@ components:
         lng: { type: number }
         attrs: { type: object }
         updatedAt: { type: string, format: date-time }
+    ReversePlace:
+      allOf:
+        - type: object
+          required: [collection]
+          properties:
+            collection: { type: string }
+        - $ref: '#/components/schemas/NearbyPlace'
     NearbyPlace:
       allOf:
         - $ref: '#/components/schemas/PlaceView'

@@ -5,18 +5,24 @@
 IP geolocation (own MaxMind DB reader over GeoLite2/GeoIP2/DB-IP/IPinfo-format files, no vendor
 library), 249-country reference data (calling codes, currencies, time zones), currency and time
 zone lookups via ICU, E.164 phone normalisation, great-circle distance, and your own named place
-collections with radius search. Out of scope: geocoding, tz-from-coordinates (needs zone polygons),
-national phone numbering plans, spatial queries beyond radius search.
+collections with radius search, reverse lookup and name search, CIDR lookups, operator network
+flags (`IP_FLAGS_FILE`), time zone from coordinates over operator-supplied polygons (`TZ_FILE`), and an
+optional periodic MMDB download (`MMDB_REFRESH_URL`). Out of scope: geocoding, national phone
+numbering plans, spatial queries beyond radius search.
 
 ## Dependencies
 
-audit (`AUDIT_URL`/`AUDIT_API_KEY`), optional, both-or-neither. Nothing else — the MMDB files and
-`data/countries.json` are local files, not a network dependency.
+audit (`AUDIT_URL`/`AUDIT_API_KEY`), optional, both-or-neither. The MMDB refresh source
+(`MMDB_REFRESH_URL` + `MMDB_REFRESH_SHA256_URL`), optional, https only: an unreachable source fails the
+run (`geo_mmdb_refresh_total{result="failed"}`) and the current file keeps serving; it is never a
+readiness dependency. The MMDB files, `IP_FLAGS_FILE`, `TZ_FILE` and `data/countries.json` are local
+files.
 
 ## Persistence
 
 SQLite (`DB_PATH`): `collections` and `places` only (place data you upload) — standard migration
-mechanism, one migration (the base schema). The MMDB files (`MMDB_PATH`, optional; `ASN_MMDB_PATH`, optional) are read entirely into
+mechanism, two migrations: the base schema, and v2 (`places.name_norm` plus the name-search and
+cross-collection coordinate indexes; rows from v1 get `name_norm` once when `PlaceStore` opens). The MMDB files (`MMDB_PATH`, optional; `ASN_MMDB_PATH`, optional) are read entirely into
 memory at load time (`readFileSync` into a `Buffer`); `data/countries.json` (bundled with the code)
 is a plain, versioned JSON table, not written to at runtime.
 
@@ -32,14 +38,17 @@ ready' }` and logs the cause (never returned: the route needs no credentials).
 
 ## Graceful shutdown
 
-SIGTERM/SIGINT → `app.close()` → `audit.drain({ timeoutMs: AUDIT_DRAIN_MS })` (keeps delivering the
+SIGTERM/SIGINT → `app.close()` → `MmdbRefresher.stop()` (clears the timer, aborts a download in
+progress and removes its temp files; an abort settles at once, so the budget below does not grow) →
+`audit.drain({ timeoutMs: AUDIT_DRAIN_MS })` (keeps delivering the
 buffered audit events with backoff until the buffer is empty or the budget is spent) → `audit.close()`
 (one last request per pending batch, no backoff; what still fails is lost and logged once) → close the
 database → exit 0. The force-exit budget is derived, not fixed: `Config.forceExitMs` = 5 000 (request
 drain; lookups are database and MMDB reads) + `AUDIT_DRAIN_MS` (5 000) + 5 000 margin = 15 000 ms by
 default; PM2 `kill_timeout` is 20 000 ms and must stay above it (`test/shutdown.test.js` checks the
 default). An unhandled rejection runs the same steps and exits 1. `SIGHUP` is handled separately, not
-as a shutdown signal: it triggers a database reload (below), the process keeps running.
+as a shutdown signal: it reloads the IP databases, `IP_FLAGS_FILE` and `TZ_FILE` (each keeps its
+previous data on failure), the process keeps running.
 
 ## Resource limits
 
@@ -50,8 +59,10 @@ need a correspondingly higher ceiling, noted in `ecosystem.config.cjs`).
 
 ## Timeouts
 
-None of its own — every lookup is served from in-memory data or the local SQLite file; there is no
-outbound call in the request path (the audit forwarder is fire-and-forget, off the request path).
+None in the request path — every lookup is served from in-memory data or the local SQLite file (the
+audit forwarder is fire-and-forget, off the request path). The MMDB refresh runs off the request
+path: 30 s for the checksum fetch, 15 min for the download, at most 1 GiB downloaded and 2 GiB
+decompressed.
 
 ## Retry policy
 
@@ -79,8 +90,12 @@ not part of the database backup).
 ## Metrics
 
 `GET /metrics`: `geo_collections`, `geo_places_total`, `geo_db_bytes`, `geo_database_loaded`,
-`geo_database_build_epoch` are computed live (durable, or in the build-epoch case, a fact about the
-loaded file, not a counter). `geo_ip_lookups_total{result}` is a process-local counter since start.
+`geo_database_build_epoch`, `geo_mmdb_built_at` (same value under the name the refresh alerts use),
+`geo_ip_flags_entries`, `geo_timezone_polygons` are computed live (durable, or a fact about the
+loaded file, not a counter). `geo_ip_lookups_total{result}` and
+`geo_mmdb_refresh_total{result="updated|unchanged|failed"}` (only with `MMDB_REFRESH_URL`) are
+process-local counters since start. Alert on a rising `failed`, or on `time() - geo_mmdb_built_at`
+growing past twice the vendor's release cycle.
 
 ## Logging
 
@@ -133,3 +148,9 @@ is not split out today — `docs/READINESS.md`'s classification is for the servi
   could throw at lookup time rather than at load time; low risk in practice since the file is
   operator-supplied, not attacker-controlled, but noted as a known gap, not fixed in this stage.
 - Two instances pointed at the same database file: unsupported; avoid.
+- MMDB refresh failure (source down, checksum mismatch, a file that fails validation, an http
+  redirect): the run is counted as `failed` with the reason in `/v1/database.refresh.lastError`, its
+  temp files are removed and the current file keeps serving; the next run is one interval later.
+- A bad `IP_FLAGS_FILE` or `TZ_FILE` at start: logged, the feature stays off (`flags: []`; `/v1/timezone`
+  answers `503 TIMEZONE_UNAVAILABLE` and `/v1/info` omits `timezone-lookup`); a bad file on SIGHUP keeps
+  the previous data.

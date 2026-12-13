@@ -24,9 +24,11 @@ export class IpLookup {
    * @param {{ mmdbPath: string, asnMmdbPath: string, mmdbSha256?: string|null, asnMmdbSha256?: string|null }} deps.paths
    * @param {import('../types.js').Logger} [deps.logger]
    * @param {(path: string) => MmdbReader} [deps.open]
+   * @param {import('./ip-flags.js').IpFlags} [deps.flags] Operator network flags; every result carries `flags: []` without it.
    */
-  constructor({ reference, paths, logger, open = MmdbReader.open }) {
+  constructor({ reference, paths, logger, open = MmdbReader.open, flags }) {
     this.reference = reference;
+    this.flags = flags;
     this.paths = paths;
     this.logger = logger;
     this.open = open;
@@ -63,7 +65,7 @@ export class IpLookup {
   #openVerified(path, expectedSha256, label) {
     this.#verifyChecksum(path, expectedSha256, label);
     const reader = this.open(path);
-    this.#validate(reader, label);
+    IpLookup.validate(reader, label);
     return reader;
   }
 
@@ -94,9 +96,10 @@ export class IpLookup {
    * Runs a real lookup for each of {@link VALIDATION_IPS} against the freshly opened reader. A
    * thrown error (a bounds violation surfacing from a corrupted node table or data section)
    * rejects the candidate; a `null` result (address not covered by this database edition) does not.
+   * Public so a downloaded candidate (`MmdbRefresher`) passes the same gate before it is swapped in.
    * @param {MmdbReader} reader @param {string} label
    */
-  #validate(reader, label) {
+  static validate(reader, label) {
     for (const text of IpLookup.VALIDATION_IPS) {
       const ip = /** @type {NonNullable<ReturnType<typeof IpAddress.parse>>} */ (IpAddress.parse(text));
       try {
@@ -145,8 +148,28 @@ export class IpLookup {
   lookup(text, lang) {
     const ip = IpAddress.parse(text);
     if (!ip) throw new GeoError('INVALID_IP', `"${text}" is not an IP address`);
+    return this.#lookupParsed(ip, lang);
+  }
+
+  /**
+   * A network: the lookup of its network address (host bits cleared), plus the database record's
+   * own network and whether the requested range is wider than that record (then other parts of it
+   * may geolocate differently).
+   * @param {string} text
+   * @param {string} lang
+   */
+  lookupCidr(text, lang) {
+    const net = IpAddress.parseCidr(text);
+    if (!net) throw new GeoError('INVALID_CIDR', `"${String(text).slice(0, 64)}" is not an IP network (address/prefix)`);
+    const result = this.#lookupParsed(net, lang);
+    const matchedPrefix = result.network ? Number(result.network.slice(result.network.lastIndexOf('/') + 1)) : null;
+    return { network: `${net.text}/${net.prefixLength}`, address: net.text, prefixLength: net.prefixLength, matchedNetwork: result.network, spansMultiple: matchedPrefix !== null && matchedPrefix > net.prefixLength, lookup: result };
+  }
+
+  /** @param {{ version: 4|6, bytes: Uint8Array, text: string }} ip @param {string} lang */
+  #lookupParsed(ip, lang) {
     const kind = IpAddress.classify(ip);
-    const base = { ip: ip.text, version: ip.version, kind };
+    const base = { ip: ip.text, version: ip.version, kind, flags: this.flags?.lookup(ip) ?? [] };
     if (kind !== 'public') { this.counts.special++; return { ...base, found: false, network: null, country: null, registeredCountry: null, continent: null, region: null, city: null, postal: null, location: null, timezone: null, asn: this.#asn(ip), source: null }; }
     if (!this.city) throw new GeoError('DATABASE_UNAVAILABLE', this.loadError ? `IP database failed to load: ${this.loadError}` : 'no IP database configured (MMDB_PATH)');
     const hit = this.city.lookup(ip.bytes, ip.version);

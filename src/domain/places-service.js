@@ -1,4 +1,5 @@
 import { GeoPoint } from '../geo/geo-point.js';
+import { NameNormalizer } from '../geo/name-normalizer.js';
 import { GeoError } from './errors.js';
 
 /** @typedef {import('../types.js').PlaceInput} PlaceInput */
@@ -7,6 +8,9 @@ import { GeoError } from './errors.js';
 /** Your own points of interest (branches, warehouses, pickup lockers) and nearby search. */
 export class PlacesService {
   static NAME_PATTERN = /^[a-z0-9]+([.\-_][a-z0-9]+)*$/;
+  static MAX_REVERSE = 10;
+  /** Search radii a reverse lookup widens through, km; capped at `MAX_RADIUS_KM`. */
+  static REVERSE_STEPS_KM = [1, 5, 25, 100, 500, 2_000, 20_000];
 
   /**
    * @param {object} deps
@@ -115,6 +119,50 @@ export class PlacesService {
     }
     hits.sort((a, b) => a.distanceKm - b.distanceKm || a.id.localeCompare(b.id));
     return { from, radiusKm, total: hits.length, items: hits.slice(0, limit) };
+  }
+
+  /**
+   * The places nearest to a point, in one collection or across all of them, with distance and
+   * bearing. The search box widens through {@link REVERSE_STEPS_KM} until `limit` places lie within
+   * the current radius (then they are the true nearest), up to `MAX_RADIUS_KM`.
+   * @param {{ lat: number, lng: number }} from
+   * @param {{ collection?: string, limit?: number }} [o]
+   */
+  reverse(from, o = {}) {
+    if (o.collection) this.collections.require(o.collection);
+    const limit = Math.max(1, Math.min(o.limit ?? 1, PlacesService.MAX_REVERSE));
+    const steps = [...PlacesService.REVERSE_STEPS_KM.filter((km) => km < this.options.maxRadiusKm), this.options.maxRadiusKm];
+    let hits = /** @type {{ row: PlaceRow, distanceKm: number }[]} */ ([]);
+    let searchedKm = 0;
+    for (const radiusKm of steps) {
+      searchedKm = radiusKm;
+      hits = [];
+      for (const row of this.places.inBox(o.collection, GeoPoint.boundingBox(from, radiusKm))) {
+        const distanceKm = GeoPoint.distanceKm(from, { lat: row.lat, lng: row.lng });
+        if (distanceKm <= radiusKm) hits.push({ row, distanceKm });
+      }
+      if (hits.length >= limit) break;
+    }
+    hits.sort((a, b) => a.distanceKm - b.distanceKm || a.row.collection.localeCompare(b.row.collection) || a.row.id.localeCompare(b.row.id));
+    const items = hits.slice(0, limit).map(({ row, distanceKm }) => ({ collection: row.collection, ...PlacesService.view(row), distanceKm: Math.round(distanceKm * 1000) / 1000, bearing: Math.round(GeoPoint.bearing(from, { lat: row.lat, lng: row.lng })) }));
+    return { from, searchedKm, items };
+  }
+
+  /**
+   * Places whose name starts with `q` (both normalised: case, accents and spacing ignored), in
+   * normalised-name order, keyset-paged.
+   * @param {string} q
+   * @param {{ collection?: string, limit?: number, after?: [string, string, string] }} [o]
+   */
+  search(q, o = {}) {
+    if (o.collection) this.collections.require(o.collection);
+    const prefix = NameNormalizer.normalize(q);
+    if (!prefix) throw new GeoError('INVALID_QUERY', 'q must contain at least one letter or digit');
+    const limit = Math.max(1, Math.min(o.limit ?? 20, 100));
+    const rows = this.places.search(prefix, o.collection, limit + 1, o.after);
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    return { q: prefix, items: page.map((r) => ({ collection: r.collection, ...PlacesService.view(r) })), next: rows.length > limit ? /** @type {[string, string, string]} */ ([last.name_norm, last.collection, last.id]) : null };
   }
 
   /** @param {PlaceRow} r */

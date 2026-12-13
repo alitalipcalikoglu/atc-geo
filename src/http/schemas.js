@@ -24,6 +24,11 @@ export class Schemas {
   static timezonesQuery = { type: 'object', additionalProperties: false, properties: { lang: Schemas.lang, country: { type: 'string', minLength: 2, maxLength: 3 }, q: { type: 'string', maxLength: 100 } } };
   static phoneQuery = { type: 'object', additionalProperties: false, required: ['number'], properties: { number: { type: 'string', minLength: 1, maxLength: 40 }, country: { type: 'string', minLength: 2, maxLength: 3 } } };
   static phoneBatch = Schemas.body(['numbers'], { numbers: { type: 'array', minItems: 1, maxItems: 1000, items: { type: 'string', minLength: 1, maxLength: 40 } }, country: { type: 'string', minLength: 2, maxLength: 3 } });
+  static lon = Schemas.coord;
+  static cidrBatch = Schemas.body(['cidrs'], { cidrs: { type: 'array', minItems: 1, items: { type: 'string', minLength: 2, maxLength: 64 } }, lang: Schemas.lang });
+  static reverseQuery = { type: 'object', additionalProperties: false, required: ['lat', 'lon'], properties: { lat: Schemas.coord, lon: Schemas.coord, collection: Schemas.name, limit: { type: 'string', pattern: '^([1-9]|10)$' } } };
+  static timezoneQuery = { type: 'object', additionalProperties: false, required: ['lat', 'lon'], properties: { lat: Schemas.coord, lon: Schemas.coord, lang: Schemas.lang } };
+  static placeSearchQuery = { type: 'object', additionalProperties: false, required: ['q'], properties: { q: { type: 'string', minLength: 1, maxLength: 100 }, collection: Schemas.name, limit: { type: 'string', pattern: '^([1-9]|[1-9][0-9]|100)$' }, cursor: { type: 'string', minLength: 1, maxLength: 1200 } } };
   static distanceQuery = { type: 'object', additionalProperties: false, required: ['from', 'to'], properties: { from: Schemas.pair, to: Schemas.pair } };
 
   static createCollection = Schemas.body(['name'], { name: Schemas.name, description: { type: 'string', maxLength: 500 } });
