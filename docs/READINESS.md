@@ -32,9 +32,14 @@ ready' }` and logs the cause (never returned: the route needs no credentials).
 
 ## Graceful shutdown
 
-SIGTERM/SIGINT → `app.close()` → flush the audit forwarder → close the database → exit. Force-exit
-30 s; PM2 `kill_timeout` 35 000 ms. `SIGHUP` is handled separately, not as a shutdown signal: it
-triggers a database reload (below), the process keeps running.
+SIGTERM/SIGINT → `app.close()` → `audit.drain({ timeoutMs: AUDIT_DRAIN_MS })` (keeps delivering the
+buffered audit events with backoff until the buffer is empty or the budget is spent) → `audit.close()`
+(one last request per pending batch, no backoff; what still fails is lost and logged once) → close the
+database → exit 0. The force-exit budget is derived, not fixed: `Config.forceExitMs` = 5 000 (request
+drain; lookups are database and MMDB reads) + `AUDIT_DRAIN_MS` (5 000) + 5 000 margin = 15 000 ms by
+default; PM2 `kill_timeout` is 20 000 ms and must stay above it (`test/shutdown.test.js` checks the
+default). An unhandled rejection runs the same steps and exits 1. `SIGHUP` is handled separately, not
+as a shutdown signal: it triggers a database reload (below), the process keeps running.
 
 ## Resource limits
 

@@ -19,7 +19,10 @@ module.exports = {
       max_memory_restart: '600M',    // a City MMDB file is held in memory (GeoLite2-City is about 70 MB),
       wait_ready: true,         // process.send('ready') after listen()
       listen_timeout: 10000,
-      kill_timeout: 35000,      // SIGTERM → finish in-flight requests → exit (internal force-exit at 30s)
+      // SIGTERM → finish in-flight requests → audit drain → close. Must exceed the service's own force-exit
+      // (Config.forceExitMs = 5000 request drain + AUDIT_DRAIN_MS + 5000 margin = 15 000 ms with the default .env);
+      // raise it when you raise AUDIT_DRAIN_MS.
+      kill_timeout: 20000,
       merge_logs: true,
       env: { NODE_ENV: 'production' },
     },
