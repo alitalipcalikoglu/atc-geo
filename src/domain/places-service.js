@@ -8,6 +8,8 @@ import { GeoError } from './errors.js';
 /** Your own points of interest (branches, warehouses, pickup lockers) and nearby search. */
 export class PlacesService {
   static NAME_PATTERN = /^[a-z0-9]+([.\-_][a-z0-9]+)*$/;
+  /** A place id, JSON-escaped and UTF-8 encoded, is at most this long, so its key always fits in a list cursor. */
+  static MAX_ID_BYTES = 200;
   static MAX_REVERSE = 10;
   /** Search radii a reverse lookup widens through, km; capped at `MAX_RADIUS_KM`. */
   static REVERSE_STEPS_KM = [1, 5, 25, 100, 500, 2_000, 20_000];
@@ -61,6 +63,7 @@ export class PlacesService {
       let updated = 0;
       const seen = new Set();
       for (const [i, p] of inputs.entries()) {
+        if (Buffer.byteLength(JSON.stringify(p.id)) > PlacesService.MAX_ID_BYTES) throw new GeoError('INVALID_PLACE', `place id at index ${i} is longer than ${PlacesService.MAX_ID_BYTES} bytes (UTF-8, JSON-escaped)`, { index: i });
         if (seen.has(p.id)) throw new GeoError('INVALID_PLACE', `place "${p.id}" appears twice`, { index: i });
         seen.add(p.id);
         const name = p.name?.trim();

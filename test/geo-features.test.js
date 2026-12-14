@@ -380,3 +380,38 @@ test('Config: MMDB refresh, IP flags and time zone file settings', () => {
   bad({ MMDB_REFRESH_HOURS: '0' }, />= 1/);
   bad({ MMDB_REFRESH_HOURS: '481' }, /<= 480/);
 });
+
+test('API: place cursors whose full position exceeds Cursor.MAX_LENGTH carry the row key; a deleted row makes them INVALID_CURSOR', async (t) => {
+  const { app } = await buildApp({ MAX_POINTS: '100' });
+  t.after(() => app.close());
+  await app.inject({ method: 'POST', url: '/v1/collections', headers: bearer(RW_KEY), payload: { name: 'long' } });
+  const long = (/** @type {string} */ c) => `界${c}`.padEnd(200, '界');
+  const places = ['a', 'b', 'c'].map((c, i) => ({ id: `p${i}`, name: long(c), lat: 1, lng: 1 }));
+  assert.equal((await app.inject({ method: 'PUT', url: '/v1/collections/long/places', headers: bearer(RW_KEY), payload: { places } })).statusCode, 200);
+  let res = await app.inject({ url: '/v1/collections/long/places?limit=1', headers: bearer(READ_KEY) });
+  const listCursor = json(res).nextCursor;
+  assert.ok(listCursor.length <= 512, 'the cursor fits the core limit');
+  res = await app.inject({ url: `/v1/collections/long/places?limit=1&cursor=${listCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id), ['p1']);
+  res = await app.inject({ url: `/v1/places/search?q=${encodeURIComponent('界')}&limit=1`, headers: bearer(READ_KEY) });
+  const searchCursor = json(res).nextCursor;
+  assert.ok(searchCursor.length <= 512);
+  res = await app.inject({ url: `/v1/places/search?q=${encodeURIComponent('界')}&limit=1&cursor=${searchCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id), ['p1']);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/v1/collections/long/places/p0', headers: bearer(RW_KEY) })).statusCode, 204);
+  res = await app.inject({ url: `/v1/collections/long/places?limit=1&cursor=${listCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_CURSOR']);
+  res = await app.inject({ url: `/v1/places/search?q=${encodeURIComponent('界')}&limit=1&cursor=${searchCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_CURSOR']);
+});
+
+test('API: a place list cursor with the full position keeps working after its row is deleted', async (t) => {
+  const { app } = await buildApp({ MAX_POINTS: '100' });
+  t.after(() => app.close());
+  await app.inject({ method: 'POST', url: '/v1/collections', headers: bearer(RW_KEY), payload: { name: 'short' } });
+  await app.inject({ method: 'PUT', url: '/v1/collections/short/places', headers: bearer(RW_KEY), payload: { places: [{ id: 'a', name: 'A', lat: 1, lng: 1 }, { id: 'b', name: 'B', lat: 1, lng: 1 }] } });
+  const cursor = json(await app.inject({ url: '/v1/collections/short/places?limit=1', headers: bearer(READ_KEY) })).nextCursor;
+  assert.equal((await app.inject({ method: 'DELETE', url: '/v1/collections/short/places/a', headers: bearer(RW_KEY) })).statusCode, 204);
+  const res = await app.inject({ url: `/v1/collections/short/places?limit=1&cursor=${cursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual([res.statusCode, json(res).items.map((/** @type {any} */ p) => p.id)], [200, ['b']]);
+});

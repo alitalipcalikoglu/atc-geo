@@ -15,14 +15,14 @@ gcurl "$GEO/v1/places/search?q=kadi&limit=2"
     { "collection": "branches", "id": "kadikoy", "name": "Kadıköy", "lat": 40.9903, "lng": 29.0252, "attrs": { "type": "store" }, "updatedAt": "..." },
     { "collection": "lockers", "id": "k2", "name": "kadikoy moda", "...": "..." }
   ],
-  "nextCursor": "WyJrYWRpa295IG1vZGEiLCJsb2NrZXJzIiwiazIiXQ"
+  "nextCursor": "eyJuIjoia2FkaWtveSBtb2RhIiwiYyI6ImxvY2tlcnMiLCJpZCI6ImsyIn0"
 }
 ```
 
 Pass `nextCursor` back as `cursor` for the next page; it is `null` on the last page.
 
 ```bash
-gcurl "$GEO/v1/places/search?q=kadi&limit=2&cursor=WyJrYWRpa295IG1vZGEiLCJsb2NrZXJzIiwiazIiXQ"
+gcurl "$GEO/v1/places/search?q=kadi&limit=2&cursor=eyJuIjoia2FkaWtveSBtb2RhIiwiYyI6ImxvY2tlcnMiLCJpZCI6ImsyIn0"
 ```
 
 ## Matching
@@ -39,6 +39,7 @@ gcurl "$GEO/v1/places/search?q=kadi&limit=2&cursor=WyJrYWRpa295IG1vZGEiLCJsb2NrZ
 | `q` missing or longer than 100 characters | `400 VALIDATION_FAILED` |
 | `q` with no letter or digit after normalisation | `400 INVALID_QUERY` |
 | A cursor not from this endpoint | `400 INVALID_CURSOR` |
+| A cursor whose last place has a very long name (over about 370 bytes with its id), after that place was deleted | `400 INVALID_CURSOR`: such a cursor holds only the place's key and reads the name back; start again from the first page |
 | Unknown collection | `404 COLLECTION_NOT_FOUND` |
 
 ## Pitfalls

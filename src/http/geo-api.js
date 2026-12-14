@@ -6,6 +6,7 @@ import { createErrorHandler, jsonParser, registerInfo, registerOpenApi, register
 import { Idempotency } from '@atc-web/atc-service-core/idempotency';
 import { GeoError } from '../domain/errors.js';
 import { PlacesService } from '../domain/places-service.js';
+import { PlaceCursors } from './place-cursors.js';
 import { Reference } from '../domain/reference.js';
 import { GeoPoint } from '../geo/geo-point.js';
 import { ApiKeyAuth } from './api-key-auth.js';
@@ -54,6 +55,7 @@ export class GeoApi {
     this.places = places;
     this.collections = collections;
     this.placeStore = placeStore;
+    this.cursors = new PlaceCursors(placeStore);
     this.db = db;
     this.version = version;
     this.logger = logger;
@@ -62,26 +64,6 @@ export class GeoApi {
     this.invalidateReady = () => {};
   }
 
-  /** @returns {Promise<FastifyInstance>} */
-  /** Age of the IP database for `/ready`: it stays ready when old (a stale database still answers), but says so. */
-  /**
-   * Decode an opaque keyset cursor: base64url JSON array of `size` strings.
-   * @template {number} N
-   * @param {string} cursor @param {N} size
-   * @returns {N extends 3 ? [string, string, string] : [string, string]}
-   */
-  static #after(cursor, size) {
-    try {
-      const v = JSON.parse(Buffer.from(cursor, 'base64url').toString());
-      if (Array.isArray(v) && v.length === size && v.every((x) => typeof x === 'string')) return /** @type {any} */ (v);
-    } catch { /* falls through */ }
-    throw new GeoError('INVALID_CURSOR', 'invalid cursor');
-  }
-
-  /** @param {string[]} keys */
-  static #cursor(keys) {
-    return Buffer.from(JSON.stringify(keys)).toString('base64url');
-  }
 
   /**
    * Bring the conditional capabilities in line with what is loaded: `timezone-lookup` with time
@@ -232,8 +214,9 @@ export class GeoApi {
     });
     api.get('/places/search', { ...read, schema: { querystring: Schemas.placeSearchQuery } }, async (request) => {
       const q = query(request);
-      const r = this.places.search(/** @type {string} */ (q.q), { collection: q.collection, limit: q.limit ? Number(q.limit) : undefined, after: q.cursor ? GeoApi.#after(q.cursor, 3) : undefined });
-      return { q: r.q, items: r.items, nextCursor: r.next ? GeoApi.#cursor(r.next) : null };
+      const after = q.cursor ? this.cursors.searchAfter(q.cursor) : undefined;
+      const r = this.places.search(/** @type {string} */ (q.q), { collection: q.collection, limit: q.limit ? Number(q.limit) : undefined, after });
+      return { q: r.q, items: r.items, nextCursor: r.next ? PlaceCursors.search(r.next) : null };
     });
     const view = (/** @type {import('../types.js').CollectionRow} */ c, /** @type {Map<string, number>} */ counts) => Views.collection(c, counts.get(c.name) ?? 0);
     api.get('/collections', read, async () => { const counts = this.collections.counts(); return { items: this.collections.all().map((c) => view(c, counts)), nextCursor: null }; });
@@ -252,10 +235,10 @@ export class GeoApi {
       const n = name(request);
       this.collections.require(n);
       const limit = Number(q.limit ?? 50);
-      const rows = this.placeStore.list(n, limit + 1, q.cursor ? GeoApi.#after(q.cursor, 2) : undefined);
+      const rows = this.placeStore.list(n, limit + 1, q.cursor ? this.cursors.listAfter(n, q.cursor) : undefined);
       const page = rows.slice(0, limit);
       const last = page[page.length - 1];
-      return { items: page.map(PlacesService.view), total: this.placeStore.count(n), nextCursor: rows.length > limit ? GeoApi.#cursor([last.name, last.id]) : null };
+      return { items: page.map(PlacesService.view), total: this.placeStore.count(n), nextCursor: rows.length > limit ? PlaceCursors.list(last) : null };
     });
     api.get('/collections/:name/places/:id', { ...read, schema: { params: Schemas.placeParams } }, async (request) => ({ place: PlacesService.view(this.places.get(name(request), /** @type {{ id: string }} */ (request.params).id)) }));
     api.delete('/collections/:name/places/:id', { config: { audit: AuditClient.route('atc-geo.place.delete', (r) => ({ type: 'place', id: /** @type {any} */ (r.params).id }), (r) => ({ collection: /** @type {any} */ (r.params).name })) }, ...write, schema: { params: Schemas.placeParams } }, async (request, reply) => { this.places.remove(name(request), /** @type {{ id: string }} */ (request.params).id); return reply.code(204).send(); });

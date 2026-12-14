@@ -1083,8 +1083,11 @@ paths:
           description: Default 50.
         - name: cursor
           in: query
-          schema: { type: string, minLength: 1, maxLength: 1200 }
-          description: Opaque `nextCursor` from the previous page (places are ordered by name, then id). A malformed cursor is `400 INVALID_CURSOR`.
+          schema: { type: string, minLength: 1, maxLength: 512 }
+          description: >-
+            Opaque `nextCursor` from the previous page (places are ordered by name, then id). Any other
+            value is `400 INVALID_CURSOR`, and so is a cursor of a very long name (over about 370 bytes
+            together with the id) once that one place is deleted.
       responses:
         '200':
           description: A page of places.
@@ -1105,6 +1108,12 @@ paths:
                       $ref: '#/components/schemas/PlaceView'
                   total: { type: integer, minimum: 0, description: Total places in the collection, independent of paging. }
                   nextCursor: { type: [string, 'null'], description: Pass as `cursor` for the next page; null on the last page. }
+        '400':
+          description: Validation failed or `INVALID_CURSOR`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1347,7 +1356,8 @@ paths:
           description: 1-100, default 20.
         - name: cursor
           in: query
-          schema: { type: string, minLength: 1, maxLength: 1200 }
+          schema: { type: string, minLength: 1, maxLength: 512 }
+          description: Opaque `nextCursor` from the previous page of the same search.
       responses:
         '200':
           description: One page.
@@ -1363,7 +1373,7 @@ paths:
                 required: [q, items, nextCursor]
                 properties:
                   q: { type: string, description: The search form of the query. }
-                  nextCursor: { type: ["string", "null"] }
+                  nextCursor: { type: ["string", "null"], description: Opaque cursor for the next page, or null on the last page. }
                   items:
                     type: array
                     items:
@@ -2224,7 +2234,7 @@ components:
       additionalProperties: false
       required: [id, name, lat, lng]
       properties:
-        id: { type: string, minLength: 1, maxLength: 200 }
+        id: { type: string, minLength: 1, maxLength: 200, description: "At most 200 bytes once JSON-escaped and UTF-8 encoded (`INVALID_PLACE` otherwise)." }
         name: { type: string, maxLength: 200 }
         lat: { type: number, minimum: -90, maximum: 90 }
         lng: { type: number, minimum: -180, maximum: 180 }

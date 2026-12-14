@@ -86,7 +86,7 @@ Errors are JSON: `{ "error": { "code", "message", "details?" } }`: `VALIDATION_F
 
 ## Conventions
 
-- Lists answer `{ items, nextCursor }`; pass `nextCursor` back as `cursor` (opaque; anything else is `400 INVALID_CURSOR`). Reference lists and collections are complete (`nextCursor: null`); nearby results are the nearest `limit` places and also end with `nextCursor: null` (a top-N, not a page: widen the radius or raise `limit` for more, a documented exception); reverse results are a top-N without a cursor; places page by name; name search pages by normalised name. Collection names and place ids are natural keys.
+- Lists answer `{ items, nextCursor }`; pass `nextCursor` back as `cursor` (opaque; anything else is `400 INVALID_CURSOR`). Reference lists and collections are complete (`nextCursor: null`); nearby results are the nearest `limit` places and also end with `nextCursor: null` (a top-N, not a page: widen the radius or raise `limit` for more, a documented exception); reverse results are a top-N without a cursor; places page by name; name search pages by normalised name. Collection names and place ids are natural keys; a place id is at most 200 bytes once JSON-escaped and UTF-8 encoded, so its key always fits in a cursor.
 - Collection creation and clear honour `Idempotency-Key`: a repeat with the same key (per API key and caller — the console's `X-Actor` counts — for 24 h) replays the first 2xx answer with `Idempotent-Replayed: true`; another body is `409 IDEMPOTENCY_MISMATCH`. Lookups and batch lookups are read-only.
 
 ## Examples

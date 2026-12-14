@@ -112,6 +112,14 @@ test('API: collections, places, nearby, stats, metrics', async (t) => {
   assert.deepEqual([json(res).items.length, json(res).nextCursor], [1, null], 'the last page has no cursor');
   res = await app.inject({ url: '/v1/collections/branches/places?cursor=bogus', headers: bearer(READ_KEY) });
   assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_CURSOR']);
+  // Regression: the place list cursor is the core opaque cursor; wrong shapes and the old JSON-array form are 400.
+  const enc = (/** @type {unknown} */ v) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  for (const bad of [enc(['Kadıköy', 'kadikoy']), enc({ name: 'X' }), enc({ name: 1, id: 'x' }), enc({ id: 'x', extra: 1 }), 'a.b']) {
+    const r = await app.inject({ url: `/v1/collections/branches/places?cursor=${encodeURIComponent(bad)}`, headers: bearer(READ_KEY) });
+    assert.deepEqual([r.statusCode, json(r).error.code], [400, 'INVALID_CURSOR'], bad);
+  }
+  res = await app.inject({ method: 'PUT', url: '/v1/collections/branches/places', headers: bearer(WRITE_KEY), payload: { places: [{ id: '界'.repeat(67), name: 'X', lat: 1, lng: 1 }] } });
+  assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_PLACE'], 'an id over MAX_ID_BYTES is refused');
   assert.equal(json(await app.inject({ url: '/v1/collections/branches/places/taksim', headers: bearer(READ_KEY) })).place.attrs.type, 'locker');
   res = await app.inject({ url: '/v1/collections/branches/nearby?lat=41.0082&lng=28.9784&radius=10&limit=2&filter.type=store', headers: bearer(READ_KEY) });
   assert.equal(res.statusCode, 200, res.body);
