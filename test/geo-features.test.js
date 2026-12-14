@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { Cursor } from '@atc-web/atc-service-core/pagination';
 import { Config, ConfigError } from '../src/config.js';
 import { Database } from '../src/db.js';
 import { IpFlags } from '../src/domain/ip-flags.js';
@@ -12,6 +13,8 @@ import { IpLookup } from '../src/domain/ip-lookup.js';
 import { MmdbRefresher } from '../src/domain/mmdb-refresher.js';
 import { IpAddress } from '../src/geo/ip-address.js';
 import { NameNormalizer } from '../src/geo/name-normalizer.js';
+import { PlaceCursors } from '../src/http/place-cursors.js';
+import { Schemas } from '../src/http/schemas.js';
 import { TimezoneIndex } from '../src/geo/timezone-index.js';
 import { PlaceStore } from '../src/store/place-store.js';
 import { cityDatabase } from './mmdb-writer.js';
@@ -381,28 +384,61 @@ test('Config: MMDB refresh, IP flags and time zone file settings', () => {
   bad({ MMDB_REFRESH_HOURS: '481' }, /<= 480/);
 });
 
-test('API: place cursors whose full position exceeds Cursor.MAX_LENGTH carry the row key; a deleted row makes them INVALID_CURSOR', async (t) => {
+test('API: place cursors hold the full position at the worst-case size; past core Cursor.MAX_LENGTH they still page, and a deleted row does not break them', async (t) => {
   const { app } = await buildApp({ MAX_POINTS: '100' });
   t.after(() => app.close());
-  await app.inject({ method: 'POST', url: '/v1/collections', headers: bearer(RW_KEY), payload: { name: 'long' } });
-  const long = (/** @type {string} */ c) => `界${c}`.padEnd(200, '界');
-  const places = ['a', 'b', 'c'].map((c, i) => ({ id: `p${i}`, name: long(c), lat: 1, lng: 1 }));
-  assert.equal((await app.inject({ method: 'PUT', url: '/v1/collections/long/places', headers: bearer(RW_KEY), payload: { places } })).statusCode, 200);
-  let res = await app.inject({ url: '/v1/collections/long/places?limit=1', headers: bearer(READ_KEY) });
+  // Worst case: an 80-character collection, 200-character names and ids made of characters JSON
+  // escapes into 6 bytes each.
+  const coll = `w${'x'.repeat(79)}`;
+  await app.inject({ method: 'POST', url: '/v1/collections', headers: bearer(RW_KEY), payload: { name: coll } });
+  const ctl = '\u0001';
+  const places = ['a', 'b', 'c'].map((c) => ({ id: `${c}${ctl.repeat(199)}`, name: `k${c}${ctl.repeat(198)}`, lat: 1, lng: 1 }));
+  assert.equal((await app.inject({ method: 'PUT', url: `/v1/collections/${coll}/places`, headers: bearer(RW_KEY), payload: { places } })).statusCode, 200);
+  const max = Schemas.placeCursor.maxLength;
+  assert.equal(PlaceCursors.MAX_LENGTH, max);
+
+  let res = await app.inject({ url: `/v1/collections/${coll}/places?limit=1`, headers: bearer(READ_KEY) });
   const listCursor = json(res).nextCursor;
-  assert.ok(listCursor.length <= 512, 'the cursor fits the core limit');
-  res = await app.inject({ url: `/v1/collections/long/places?limit=1&cursor=${listCursor}`, headers: bearer(READ_KEY) });
-  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id), ['p1']);
-  res = await app.inject({ url: `/v1/places/search?q=${encodeURIComponent('界')}&limit=1`, headers: bearer(READ_KEY) });
+  assert.ok(listCursor.length > Cursor.MAX_LENGTH && listCursor.length <= max, `list cursor ${listCursor.length} chars: past the core default, inside the list bound`);
+  res = await app.inject({ url: `/v1/collections/${coll}/places?limit=1&cursor=${listCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id[0]), ['b']);
+
+  res = await app.inject({ url: '/v1/places/search?q=k&limit=1', headers: bearer(READ_KEY) });
   const searchCursor = json(res).nextCursor;
-  assert.ok(searchCursor.length <= 512);
-  res = await app.inject({ url: `/v1/places/search?q=${encodeURIComponent('界')}&limit=1&cursor=${searchCursor}`, headers: bearer(READ_KEY) });
-  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id), ['p1']);
-  assert.equal((await app.inject({ method: 'DELETE', url: '/v1/collections/long/places/p0', headers: bearer(RW_KEY) })).statusCode, 204);
-  res = await app.inject({ url: `/v1/collections/long/places?limit=1&cursor=${listCursor}`, headers: bearer(READ_KEY) });
-  assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_CURSOR']);
-  res = await app.inject({ url: `/v1/places/search?q=${encodeURIComponent('界')}&limit=1&cursor=${searchCursor}`, headers: bearer(READ_KEY) });
-  assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_CURSOR']);
+  assert.ok(searchCursor.length > Cursor.MAX_LENGTH && searchCursor.length <= max, `search cursor ${searchCursor.length} chars`);
+  const worst = Cursor.encode({ name: ctl.repeat(200), c: coll, id: ctl.repeat(200) });
+  assert.equal(worst.length, max, 'the worst-case search cursor is exactly the documented bound');
+  res = await app.inject({ url: `/v1/places/search?q=k&limit=1&cursor=${searchCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id[0]), ['b']);
+
+  // No row lookup: deleting the row a cursor points at changes nothing for the next page.
+  assert.equal((await app.inject({ method: 'DELETE', url: `/v1/collections/${coll}/places/${encodeURIComponent(places[0].id)}`, headers: bearer(RW_KEY) })).statusCode, 204);
+  res = await app.inject({ url: `/v1/collections/${coll}/places?limit=1&cursor=${listCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual([res.statusCode, json(res).items.map((/** @type {any} */ p) => p.id[0])], [200, ['b']]);
+  res = await app.inject({ url: `/v1/places/search?q=k&limit=1&cursor=${searchCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual([res.statusCode, json(res).items.map((/** @type {any} */ p) => p.id[0])], [200, ['b']]);
+
+  // One character past the bound is refused by the query schema; the old key-only forms are invalid.
+  res = await app.inject({ url: `/v1/places/search?q=k&cursor=${'A'.repeat(max + 1)}`, headers: bearer(READ_KEY) });
+  assert.equal(res.statusCode, 400);
+  for (const bad of [Cursor.encode({ c: coll, id: 'x' }), Cursor.encode({ n: 'k', c: coll, id: 'x' })]) {
+    res = await app.inject({ url: `/v1/places/search?q=k&cursor=${bad}`, headers: bearer(READ_KEY) });
+    assert.deepEqual([res.statusCode, json(res).error.code], [400, 'INVALID_CURSOR']);
+  }
+});
+
+test('API: the search cursor holds the stored name, so a name whose normalised form is much longer still pages', async (t) => {
+  const { app } = await buildApp({ MAX_POINTS: '100' });
+  t.after(() => app.close());
+  await app.inject({ method: 'POST', url: '/v1/collections', headers: bearer(RW_KEY), payload: { name: 'nfkd' } });
+  // U+FDFA decomposes into 18 characters: 199 of them would normalise to over 3500 characters.
+  const places = ['a', 'b'].map((c) => ({ id: c, name: `q${c}${'\uFDFA'.repeat(198)}`, lat: 1, lng: 1 }));
+  assert.ok(NameNormalizer.normalize(places[0].name).length > 3_000);
+  await app.inject({ method: 'PUT', url: '/v1/collections/nfkd/places', headers: bearer(RW_KEY), payload: { places } });
+  let res = await app.inject({ url: '/v1/places/search?q=q&limit=1', headers: bearer(READ_KEY) });
+  assert.deepEqual(json(res).items.map((/** @type {any} */ p) => p.id), ['a']);
+  res = await app.inject({ url: `/v1/places/search?q=q&limit=1&cursor=${json(res).nextCursor}`, headers: bearer(READ_KEY) });
+  assert.deepEqual([res.statusCode, json(res).items.map((/** @type {any} */ p) => p.id)], [200, ['b']]);
 });
 
 test('API: a place list cursor with the full position keeps working after its row is deleted', async (t) => {

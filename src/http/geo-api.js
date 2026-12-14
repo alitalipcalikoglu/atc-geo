@@ -55,7 +55,6 @@ export class GeoApi {
     this.places = places;
     this.collections = collections;
     this.placeStore = placeStore;
-    this.cursors = new PlaceCursors(placeStore);
     this.db = db;
     this.version = version;
     this.logger = logger;
@@ -94,6 +93,10 @@ export class GeoApi {
       ...requestOptions({ logger: this.logger, logLevel: config.logLevel }),
       trustProxy: config.trustProxy,
       bodyLimit: config.bodyLimit,
+      // A place id (`/collections/:name/places/:id`) is up to 200 characters of any script; the
+      // router measures the percent-encoded form, up to 12 characters per code point (4 UTF-8
+      // bytes, `%XX` each). The default of 100 answered 414 for a long or non-Latin id.
+      routerOptions: { maxParamLength: Schemas.id.maxLength * 12 },
       ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
     });
     registerRequestContext(app, { trustProxy: config.trustProxy });
@@ -214,7 +217,7 @@ export class GeoApi {
     });
     api.get('/places/search', { ...read, schema: { querystring: Schemas.placeSearchQuery } }, async (request) => {
       const q = query(request);
-      const after = q.cursor ? this.cursors.searchAfter(q.cursor) : undefined;
+      const after = q.cursor ? PlaceCursors.searchAfter(q.cursor) : undefined;
       const r = this.places.search(/** @type {string} */ (q.q), { collection: q.collection, limit: q.limit ? Number(q.limit) : undefined, after });
       return { q: r.q, items: r.items, nextCursor: r.next ? PlaceCursors.search(r.next) : null };
     });
@@ -235,7 +238,7 @@ export class GeoApi {
       const n = name(request);
       this.collections.require(n);
       const limit = Number(q.limit ?? 50);
-      const rows = this.placeStore.list(n, limit + 1, q.cursor ? this.cursors.listAfter(n, q.cursor) : undefined);
+      const rows = this.placeStore.list(n, limit + 1, q.cursor ? PlaceCursors.listAfter(q.cursor) : undefined);
       const page = rows.slice(0, limit);
       const last = page[page.length - 1];
       return { items: page.map(PlacesService.view), total: this.placeStore.count(n), nextCursor: rows.length > limit ? PlaceCursors.list(last) : null };

@@ -1083,11 +1083,12 @@ paths:
           description: Default 50.
         - name: cursor
           in: query
-          schema: { type: string, minLength: 1, maxLength: 512 }
+          schema: { type: string, minLength: 1, maxLength: 3342 }
           description: >-
             Opaque `nextCursor` from the previous page (places are ordered by name, then id). Any other
-            value is `400 INVALID_CURSOR`, and so is a cursor of a very long name (over about 370 bytes
-            together with the id) once that one place is deleted.
+            value is `400 INVALID_CURSOR`. The cursor holds the last place's name and id in full, so it
+            keeps working after that place is deleted; the limit is the worst case of a 200-character
+            name and id.
       responses:
         '200':
           description: A page of places.
@@ -1356,8 +1357,10 @@ paths:
           description: 1-100, default 20.
         - name: cursor
           in: query
-          schema: { type: string, minLength: 1, maxLength: 512 }
-          description: Opaque `nextCursor` from the previous page of the same search.
+          schema: { type: string, minLength: 1, maxLength: 3342 }
+          description: >-
+            Opaque `nextCursor` from the previous page of the same search. It holds the last place's
+            name, collection and id in full; the limit is the worst case of a 200-character name and id.
       responses:
         '200':
           description: One page.
@@ -2234,7 +2237,7 @@ components:
       additionalProperties: false
       required: [id, name, lat, lng]
       properties:
-        id: { type: string, minLength: 1, maxLength: 200, description: "At most 200 bytes once JSON-escaped and UTF-8 encoded (`INVALID_PLACE` otherwise)." }
+        id: { type: string, minLength: 1, maxLength: 200, description: "1-200 characters of any text, unique within the collection (a branch code, an external place id)." }
         name: { type: string, maxLength: 200 }
         lat: { type: number, minimum: -90, maximum: 90 }
         lng: { type: number, minimum: -180, maximum: 180 }

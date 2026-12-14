@@ -15,14 +15,14 @@ gcurl "$GEO/v1/places/search?q=kadi&limit=2"
     { "collection": "branches", "id": "kadikoy", "name": "Kadıköy", "lat": 40.9903, "lng": 29.0252, "attrs": { "type": "store" }, "updatedAt": "..." },
     { "collection": "lockers", "id": "k2", "name": "kadikoy moda", "...": "..." }
   ],
-  "nextCursor": "eyJuIjoia2FkaWtveSBtb2RhIiwiYyI6ImxvY2tlcnMiLCJpZCI6ImsyIn0"
+  "nextCursor": "eyJuYW1lIjoia2FkaWtveSBtb2RhIiwiYyI6ImxvY2tlcnMiLCJpZCI6ImsyIn0"
 }
 ```
 
-Pass `nextCursor` back as `cursor` for the next page; it is `null` on the last page.
+Pass `nextCursor` back as `cursor` for the next page; it is `null` on the last page. The cursor holds the last place's name, collection and id in full, so it does not depend on that place still existing; with the longest names and ids it reaches 3342 characters, the documented `maxLength`.
 
 ```bash
-gcurl "$GEO/v1/places/search?q=kadi&limit=2&cursor=eyJuIjoia2FkaWtveSBtb2RhIiwiYyI6ImxvY2tlcnMiLCJpZCI6ImsyIn0"
+gcurl "$GEO/v1/places/search?q=kadi&limit=2&cursor=eyJuYW1lIjoia2FkaWtveSBtb2RhIiwiYyI6ImxvY2tlcnMiLCJpZCI6ImsyIn0"
 ```
 
 ## Matching
@@ -39,7 +39,7 @@ gcurl "$GEO/v1/places/search?q=kadi&limit=2&cursor=eyJuIjoia2FkaWtveSBtb2RhIiwiY
 | `q` missing or longer than 100 characters | `400 VALIDATION_FAILED` |
 | `q` with no letter or digit after normalisation | `400 INVALID_QUERY` |
 | A cursor not from this endpoint | `400 INVALID_CURSOR` |
-| A cursor whose last place has a very long name (over about 370 bytes with its id), after that place was deleted | `400 INVALID_CURSOR`: such a cursor holds only the place's key and reads the name back; start again from the first page |
+| A cursor longer than 3342 characters | `400 VALIDATION_FAILED` |
 | Unknown collection | `404 COLLECTION_NOT_FOUND` |
 
 ## Pitfalls
