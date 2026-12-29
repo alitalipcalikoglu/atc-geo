@@ -142,6 +142,7 @@ test('API: collections, places, nearby, stats, metrics', async (t) => {
   res = await app.inject({ url: '/v1/stats', headers: bearer(READ_KEY) });
   assert.deepEqual([json(res).countries, json(res).collections, json(res).places, json(res).database.loaded, json(res).items[0].name], [249, 1, 3, true, 'branches']);
   const metrics = await app.inject({ url: '/metrics', headers: bearer(READ_KEY) });
+  assert.match(metrics.body, /^audit_forward_refused_status 0$/m);
   assert.match(metrics.body, /geo_places_total 3\n/);
   assert.match(metrics.body, /geo_database_loaded 1\n/);
   assert.deepEqual(json(await app.inject({ method: 'POST', url: '/v1/collections/branches/clear', headers: { ...bearer(WRITE_KEY), 'content-type': 'application/json' } })), { removed: 3 });

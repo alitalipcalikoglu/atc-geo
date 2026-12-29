@@ -97,14 +97,18 @@ loaded file, not a counter). `geo_ip_lookups_total{result}` and
 process-local counters since start. Alert on a rising `failed`, or on `time() - geo_mmdb_built_at`
 growing past twice the vendor's release cycle.
 
+`audit_forward_enabled`, `audit_forward_events_total{result}`, `audit_forward_pending` and
+`audit_forward_refused_status` cover audit forwarding (process-local, reset on restart):
+alert on a rising `dropped`, a `pending` that does not drain or a non-zero `refused_status`.
+
 ## Logging
 
-Fastify's default request logging (`requestIdHeader: 'x-request-id'`, accepted unconditionally).
+Fastify's default request logging (with the inbound `X-Request-Id` of up to 128 characters).
 Redacts `authorization`.
 
 ## Tracing
 
-Accepts an inbound `X-Request-Id` unconditionally. Also parses an inbound `traceparent` via
+Accepts an inbound `X-Request-Id` of up to 128 characters (a longer one is replaced by a fresh id). Also parses an inbound `traceparent` via
 `@atc-web/atc-service-core`'s `registerRequestContext`, trust-gated on `TRUST_PROXY` (same boundary as
 `X-Forwarded-*`): trusted, the caller's trace-id is continued with a fresh span-id; untrusted or
 malformed, a fresh trace is started. Both `traceId`/`spanId` are logged on every request line. See
