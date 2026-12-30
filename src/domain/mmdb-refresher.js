@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
+import { ResponseBody } from '@atc-web/atc-service-core/http';
 import { MmdbReader } from '../geo/mmdb.js';
 import { IpLookup } from './ip-lookup.js';
 
@@ -162,9 +163,11 @@ export class MmdbRefresher {
     this.#assertUrl(this.options.sha256Url);
     const res = await this.fetch(this.options.sha256Url, { signal: AbortSignal.any([signal, AbortSignal.timeout(MmdbRefresher.CHECKSUM_TIMEOUT_MS)]) });
     this.#assertUrl(res.url || this.options.sha256Url);
-    if (!res.ok) throw new Error(`checksum URL answered ${res.status}`);
-    const text = await res.text();
-    if (text.length > MmdbRefresher.CHECKSUM_MAX_BYTES) throw new Error('checksum file is larger than expected');
+    if (!res.ok) {
+      await ResponseBody.discard(res);
+      throw new Error(`checksum URL answered ${res.status}`);
+    }
+    const text = await ResponseBody.text(res, MmdbRefresher.CHECKSUM_MAX_BYTES);
     const hex = text.trim().split(/\s+/)[0] ?? '';
     if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error('checksum file does not start with a 64-character SHA-256 hex digest');
     return hex.toLowerCase();

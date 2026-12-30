@@ -301,6 +301,20 @@ test('MmdbRefresher: a mismatch, a broken file, an http URL or an http redirect 
   assert.equal(out.result, 'updated');
 });
 
+test('MmdbRefresher: a checksum answer without an end is given up at its size limit, not read to the last byte', async () => {
+  const { target, ipLookup } = setup('endless');
+  let chunks = 0;
+  const endless = /** @type {typeof fetch} */ (async (url) => {
+    const res = new Response(new ReadableStream({ pull(c) { if (++chunks > 64) c.close(); else c.enqueue(new Uint8Array(1_048_576).fill(97)); } }));
+    Object.defineProperty(res, 'url', { value: String(url) });
+    return res;
+  });
+  const out = await new MmdbRefresher({ options: { url: 'https://dl.test/city.mmdb', sha256Url: 'https://dl.test/sum', everyHours: 24 }, target, allowInsecure: false, ipLookup, fetch: endless }).refresh();
+  assert.equal(out.result, 'failed');
+  assert.match(String(out.error), /exceeds 4096 bytes/);
+  assert.ok(chunks < 5, `${chunks} MiB read`);
+});
+
 test('MmdbRefresher: a .gz URL is verified against the archive digest and decompressed; a sha256 sidecar follows the new file', async () => {
   const { target, ipLookup } = setup('gz');
   writeFileSync(`${target}.sha256`, `${sha(readFileSync(target))}  city.mmdb\n`);
