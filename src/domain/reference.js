@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { GeoError } from './errors.js';
+import { RecentMap } from './recent-map.js';
+import { ZoneClock } from './zone-clock.js';
 
 /** @typedef {import('../types.js').Country} Country */
 
@@ -12,6 +14,9 @@ export class Reference {
   static CONTINENTS = { AF: 'Africa', AN: 'Antarctica', AS: 'Asia', EU: 'Europe', NA: 'North America', OC: 'Oceania', SA: 'South America' };
   /** Preferred country when several share a calling code. @type {Record<string, string>} */
   static PRIMARY_BY_CODE = { 1: 'US', 7: 'RU', 39: 'IT', 44: 'GB', 47: 'NO', 61: 'AU', 64: 'NZ', 212: 'MA', 262: 'RE', 358: 'FI', 500: 'FK', 590: 'GP', 599: 'CW' };
+
+  /** Name tables kept (type × language); more languages than this in use rebuild theirs. */
+  static MAX_DISPLAY_NAMES = 64;
 
   /** @param {Country[]} countries */
   constructor(countries) {
@@ -36,8 +41,9 @@ export class Reference {
     for (const c of countries) for (const z of c.timezones) this.byTimezone.set(z, [...(this.byTimezone.get(z) ?? []), c.alpha2]);
     // ICU lists older canonical names (Asia/Calcutta); the table uses current IANA names (Asia/Kolkata). Both resolve.
     this.timezoneNames = [...new Set([...Intl.supportedValuesOf('timeZone'), ...this.byTimezone.keys()])].sort();
-    /** @type {Map<string, Intl.DisplayNames>} */
-    this.displayNames = new Map();
+    /** @type {RecentMap<Intl.DisplayNames>} */
+    this.displayNames = new RecentMap(Reference.MAX_DISPLAY_NAMES);
+    this.zoneClock = new ZoneClock();
   }
 
   /** Load the bundled table. @param {string} [path] */
@@ -54,24 +60,29 @@ export class Reference {
    */
   name(type, code, lang) {
     for (const l of [lang, 'en']) {
-      const key = `${type}:${l}`;
-      let dn = this.displayNames.get(key);
-      if (!dn) {
-        try { dn = new Intl.DisplayNames([l], { type, fallback: 'none' }); } catch { continue; }
-        this.displayNames.set(key, dn);
-      }
       try {
-        const n = dn.of(code);
+        const n = this.displayNames.obtain(`${type}:${l}`, () => new Intl.DisplayNames([l], { type, fallback: 'none' })).of(code);
         if (n) return n;
-      } catch { /* unknown code for this type */ }
+      } catch { /* a tag Intl refuses, or an unknown code for this type */ }
     }
     return code;
   }
 
-  /** Validate a BCP 47 tag; falls back to `fallback` when invalid. @param {string|undefined} tag @param {string} fallback */
+  /**
+   * The locale ICU answers a BCP 47 tag with: `en-XX` and `en-x-abc` become `en`, so the number of
+   * distinct results is limited by ICU, not by the caller. Falls back to `fallback` for an invalid
+   * tag or a language ICU has no data for.
+   * @param {string|undefined} tag
+   * @param {string} fallback
+   */
   static lang(tag, fallback) {
     if (!tag) return fallback;
-    try { return new Intl.Locale(tag).toString(); } catch { return fallback; }
+    try {
+      if (!Intl.DisplayNames.supportedLocalesOf([tag]).length) return fallback;
+      return new Intl.DisplayNames([tag], { type: 'region' }).resolvedOptions().locale;
+    } catch {
+      return fallback;
+    }
   }
 
   // ---- countries
@@ -160,14 +171,8 @@ export class Reference {
    * @param {string} lang
    */
   timezoneView(name, now, lang) {
-    const date = new Date(now);
-    const offsetMin = Reference.offsetMinutes(name, date);
-    const jan = Reference.offsetMinutes(name, new Date(Date.UTC(date.getUTCFullYear(), 0, 1)));
-    const jul = Reference.offsetMinutes(name, new Date(Date.UTC(date.getUTCFullYear(), 6, 1)));
-    const abbr = new Intl.DateTimeFormat('en-US', { timeZone: name, timeZoneName: 'short' }).formatToParts(date).find((p) => p.type === 'timeZoneName')?.value ?? '';
-    let longName = name;
-    try { longName = new Intl.DateTimeFormat(lang, { timeZone: name, timeZoneName: 'long' }).formatToParts(date).find((p) => p.type === 'timeZoneName')?.value ?? name; } catch { /* keep name */ }
-    return { name, offset: Reference.formatOffset(offsetMin), offsetMinutes: offsetMin, abbreviation: abbr, longName, dst: jan !== jul && offsetMin === Math.max(jan, jul), observesDst: jan !== jul, localTime: new Date(now + offsetMin * 60_000).toISOString().slice(0, 19), countries: this.byTimezone.get(name) ?? [] };
+    const { offset: offsetMin, abbreviation, longName, dst, observesDst } = this.zoneClock.read(name, now, lang);
+    return { name, offset: Reference.formatOffset(offsetMin), offsetMinutes: offsetMin, abbreviation, longName, dst, observesDst, localTime: new Date(now + offsetMin * 60_000).toISOString().slice(0, 19), countries: this.byTimezone.get(name) ?? [] };
   }
 
   /** @param {string} name @param {number} now @param {string} lang */
@@ -193,14 +198,6 @@ export class Reference {
     if (filter.country) names = this.requireCountry(filter.country).timezones;
     if (filter.q) { const q = filter.q.toLowerCase(); names = names.filter((z) => z.toLowerCase().includes(q)); }
     return names.map((z) => this.timezoneView(z, now, lang));
-  }
-
-  /** Minutes east of UTC for a zone at an instant. @param {string} zone @param {Date} date */
-  static offsetMinutes(zone, date) {
-    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(date);
-    const get = (/** @type {string} */ t) => Number(parts.find((p) => p.type === t)?.value);
-    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-    return Math.round((asUtc - date.getTime()) / 60_000);
   }
 
   /** `+03:00`. @param {number} min */

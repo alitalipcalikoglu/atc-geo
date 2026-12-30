@@ -32,6 +32,9 @@ Turkey, NANP (`+1`), the UK with Guernsey, Jersey and the Isle of Man, Germany, 
 | `0212 555 12 12` with `country=TR` | true | `fixed` |
 | `+90 444 1 444` | true | `shared-cost` (7-digit 444 numbers) |
 | `+90 800 211 00 00` | true | `toll-free` |
+| `0850 123 45 67` with `country=TR` | true | `voip` (location-independent numbers) |
+| `+90 811 123 45 67`, `+90 812 123 45 67` | true | `uan` (access numbers) |
+| `+90 888 123 45 67`, also 898 and 900 | true | `premium` (value-added services) |
 | `+90 12 345 6789` | false, `reason: "does not match the TR numbering plan"` | null |
 | `+1 212 555 0100` | true | `fixed-or-mobile` (NANP numbers do not tell) |
 | `+44 7911 123456` | true | `mobile` |

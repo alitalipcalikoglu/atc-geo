@@ -30,7 +30,7 @@ Any failure before step 6 deletes the temp files and keeps the current file serv
 
 ## Schedule
 
-The first run is due when the file is older than `MMDB_REFRESH_HOURS`, or at once when the file is missing. After that, runs repeat every interval. A restart does not download again while the file is fresh.
+The first run is due when the file is older than `MMDB_REFRESH_HOURS`, or at once when the file is missing. After that, runs repeat every interval. A failed run is tried again after 5 minutes, then 10, 20 and so on up to the interval, until one succeeds; `nextAt` shows the time. A restart does not download again while the file is fresh.
 
 ## Watch it
 

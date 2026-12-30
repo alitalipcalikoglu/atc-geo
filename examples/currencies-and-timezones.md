@@ -46,4 +46,4 @@ gcurl "$GEO/v1/timezones?q=america/arg"     # substring on the name
 gcurl "$GEO/v1/timezones"                   # every zone ICU knows (400+)
 ```
 
-Offsets are computed for the instant of the request, so a scheduler can ask "what is 09:00 in the user's zone" once a day and stay correct across DST changes.
+The first full list in a language builds the names of 400+ zones; after that they are kept for the languages used most recently. Offsets are computed for the instant of the request, so a scheduler can ask "what is 09:00 in the user's zone" once a day and stay correct across DST changes.

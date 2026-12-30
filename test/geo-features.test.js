@@ -465,3 +465,55 @@ test('API: a place list cursor with the full position keeps working after its ro
   const res = await app.inject({ url: `/v1/collections/short/places?limit=1&cursor=${cursor}`, headers: bearer(READ_KEY) });
   assert.deepEqual([res.statusCode, json(res).items.map((/** @type {any} */ p) => p.id)], [200, ['b']]);
 });
+
+test('MmdbRefresher: a failed run is tried again after minutes, backing off up to the interval; a good run restores it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  const { d, ipLookup } = setup('retry');
+  const fresh = cityDatabase({ buildEpoch: 1_800_000_000 });
+  let up = false;
+  const fetch = /** @type {typeof globalThis.fetch} */ (async (url, init) => {
+    if (!up) throw new Error('source down');
+    return fakeFetch({ 'https://dl.test/city.mmdb': { body: fresh }, 'https://dl.test/sum': { body: sha(fresh) } })(url, init);
+  });
+  const r = new MmdbRefresher({ options: { url: 'https://dl.test/city.mmdb', sha256Url: 'https://dl.test/sum', everyHours: 1 }, target: join(d, 'new.mmdb'), allowInsecure: false, ipLookup, fetch });
+  t.after(() => r.stop());
+  const wait = () => (Date.parse(/** @type {string} */ (r.info().nextAt)) - Date.now()) / 60_000;
+  const step = async (/** @type {number} */ minutes) => {
+    t.mock.timers.tick(minutes * 60_000);
+    await r.running;
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  r.start();
+  const waits = [];
+  await step(1);
+  for (let i = 0; i < 6; i++) { waits.push(wait()); await step(wait()); }
+  assert.deepEqual(waits, [5, 10, 20, 40, 60, 60]);
+  up = true;
+  await step(wait());
+  assert.equal(r.last?.result === 'failed', false, String(r.last?.error));
+  assert.equal(wait(), 60);
+});
+
+test('MmdbRefresher: a refused download releases its connection', async () => {
+  const { target, ipLookup } = setup('refused');
+  let cancelled = false;
+  const fetch = /** @type {typeof globalThis.fetch} */ (async (url) => {
+    const sum = String(url).endsWith('sum');
+    const res = new Response(sum ? 'c'.repeat(64) : new ReadableStream({ cancel() { cancelled = true; } }), { status: sum ? 200 : 503 });
+    Object.defineProperty(res, 'url', { value: String(url) });
+    return res;
+  });
+  const out = await new MmdbRefresher({ options: { url: 'https://dl.test/city.mmdb', sha256Url: 'https://dl.test/sum', everyHours: 24 }, target, allowInsecure: false, ipLookup, fetch }).refresh();
+  assert.deepEqual([out.error, cancelled], ['download URL answered 503', true]);
+});
+
+test('PlaceStore: nearby finds places across the pole, each once', async (t) => {
+  const { app } = await buildApp({ MAX_RADIUS_KM: '5000' });
+  t.after(() => app.close());
+  const headers = bearer(RW_KEY);
+  await app.inject({ method: 'POST', url: '/v1/collections', headers, payload: { name: 'polar' } });
+  await app.inject({ method: 'PUT', url: '/v1/collections/polar/places', headers, payload: { places: [{ id: 'far-side', name: 'a', lat: 88, lng: -170 }, { id: 'edge', name: 'b', lat: 84, lng: 90 }, { id: 'seam', name: 'c', lat: 86, lng: 180 }] } });
+  const near = async (/** @type {string} */ q) => json(await app.inject({ url: `/v1/collections/polar/nearby?${q}`, headers })).items.map((/** @type {any} */ i) => i.id);
+  assert.deepEqual(await near('lat=86&lng=10&radius=1000'), ['far-side', 'edge', 'seam']);
+  assert.deepEqual(json(await app.inject({ url: '/v1/reverse?lat=86&lon=10&limit=3', headers })).items.length, 3);
+});

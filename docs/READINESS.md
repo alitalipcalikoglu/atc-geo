@@ -66,7 +66,8 @@ decompressed.
 
 ## Retry policy
 
-None: the MMDB read path is synchronous and in-memory, nothing to retry. A manual database reload
+The MMDB read path is synchronous and in-memory, nothing to retry. A failed scheduled refresh is retried
+after 5 minutes, doubling up to `MMDB_REFRESH_HOURS`. A manual database reload
 (`POST /v1/database/reload`) is a one-shot operation the caller repeats if it wants to try again.
 
 ## Idempotency
@@ -158,7 +159,8 @@ is not split out today — `docs/READINESS.md`'s classification is for the servi
 - Two instances pointed at the same database file: unsupported; avoid.
 - MMDB refresh failure (source down, checksum mismatch, a file that fails validation, an http
   redirect): the run is counted as `failed` with the reason in `/v1/database.refresh.lastError`, its
-  temp files are removed and the current file keeps serving; the next run is one interval later.
+  temp files are removed and the current file keeps serving; the next run is 5 minutes later, doubling
+  with every further failure up to the interval.
 - A bad `IP_FLAGS_FILE` or `TZ_FILE` at start: logged, the feature stays off (`flags: []`; `/v1/timezone`
   answers `503 TIMEZONE_UNAVAILABLE` and `/v1/info` omits `timezone-lookup`); a bad file on SIGHUP keeps
   the previous data.

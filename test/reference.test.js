@@ -105,3 +105,52 @@ test('GeoPoint: validation, distance, bearing, bounding box', () => {
   assert.ok(box.minLat < ist.lat && box.maxLat > ist.lat && box.maxLat - box.minLat < 0.2 && box.maxLng - box.minLng > box.maxLat - box.minLat);
   assert.deepEqual(GeoPoint.boundingBox({ lat: 89.9, lng: 0 }, 100).maxLng, 180, 'near the pole the box spans every longitude');
 });
+
+test('GeoPoint: the bounding box of a circle holds every point of it, near the poles too', () => {
+  for (const [lat, lng, km] of [[80, 0, 1000], [85, 170, 500], [89.9, 10, 100], [-78, -175, 1200], [90, 0, 50], [60, 20, 2500], [0, 0, 3000], [41, 29, 50], [10, 0, 20_000]]) {
+    const c = { lat, lng };
+    const b = GeoPoint.boundingBox(c, km);
+    let missed = 0;
+    for (let la = -90; la <= 90; la += 0.5) for (let lo = -180; lo <= 180; lo += 1) {
+      if (GeoPoint.distanceKm(c, { lat: la, lng: lo }) > km) continue;
+      if (la < b.minLat || la > b.maxLat || ![lo - 360, lo, lo + 360].some((x) => x >= b.minLng && x <= b.maxLng)) missed++;
+    }
+    assert.equal(missed, 0, `${lat},${lng} within ${km} km: points outside the box`);
+  }
+});
+
+test('Reference: request languages collapse to the locale ICU answers with, so the caches cannot be grown from outside', () => {
+  assert.deepEqual(['en-XX', 'en-x-a1', 'en-u-ca-buddhist', 'tr-TR', 'pt-br', 'zh-Hant-TW'].map((l) => Reference.lang(l, 'de')), ['en', 'en', 'en', 'tr-TR', 'pt-BR', 'zh-Hant-TW']);
+  assert.deepEqual(['xx', 'qq-QQ', 'a', undefined].map((l) => Reference.lang(l, 'de')), ['de', 'de', 'de', 'de'], 'a language without data gets the default, not the locale of the process');
+  const r = Reference.load();
+  const now = Date.UTC(2026, 6, 15);
+  for (let i = 0; i < 500; i++) { const l = Reference.lang(`tr-x-v${i}`, 'en'); r.name('region', 'TR', l); r.timezone('Europe/Istanbul', now, l); }
+  assert.deepEqual([r.displayNames.size, r.zoneClock.longNames.size], [1, 1]);
+  // Whatever reaches name(), the number of tables kept has a limit.
+  for (let i = 0; i < 500; i++) assert.equal(r.name('region', 'DE', `en-x-v${i}`), 'Germany');
+  assert.equal(r.displayNames.size, Reference.MAX_DISPLAY_NAMES);
+});
+
+test('Reference: listing every time zone builds no formatter once the zones are known, across a DST change too', (t) => {
+  const r = Reference.load();
+  const winter = Date.UTC(2026, 0, 15, 12);
+  const first = r.timezones({}, winter, 'en');
+  const Original = Intl.DateTimeFormat;
+  let built = 0;
+  t.after(() => { Intl.DateTimeFormat = Original; });
+  Intl.DateTimeFormat = /** @type {any} */ (class extends Original { constructor(/** @type {any[]} */ ...a) { super(...a); built++; } });
+  assert.deepEqual(r.timezones({}, winter, 'en'), first);
+  assert.equal(built, 0, `${built} formatters built for a repeated list`);
+  const ny = () => r.timezone('America/New_York', Date.UTC(2026, 6, 15, 12), 'en');
+  assert.deepEqual([ny().offset, ny().abbreviation, ny().longName, ny().dst], ['-04:00', 'EDT', 'Eastern Daylight Time', true]);
+  assert.equal(built, 1, 'one new long name');
+  const next = r.timezone('America/New_York', Date.UTC(2027, 0, 1), 'en');
+  assert.deepEqual([next.offset, next.dst, next.observesDst, next.localTime], ['-05:00', false, true, '2026-12-31T19:00:00']);
+});
+
+test('Phone: the Turkish non-geographic ranges of the national plan are valid', () => {
+  const p = new Phone(ref);
+  const types = Object.fromEntries(['800', '811', '812', '850', '888', '898', '900', '592', '822', '860'].map((ndc) => [ndc, p.normalize(`0${ndc} 123 45 67`, { country: 'TR' }).type]));
+  assert.deepEqual(types, { 800: 'toll-free', 811: 'uan', 812: 'uan', 850: 'voip', 888: 'premium', 898: 'premium', 900: 'premium', 592: 'mobile', 822: null, 860: null });
+  assert.equal(p.normalize('+90 850 123 45 6').valid, false, 'one digit short');
+});

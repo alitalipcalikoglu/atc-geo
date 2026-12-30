@@ -43,15 +43,21 @@ export class GeoPoint {
   }
 
   /**
-   * Latitude/longitude bounds that contain every point within `radiusKm`. Longitude bounds may
-   * wrap past ±180 (the caller handles the wrap) and widen to the full range near the poles.
+   * Latitude/longitude bounds that contain every point within `radiusKm`. A circle that reaches a
+   * pole touches every meridian, so its box spans all longitudes. Otherwise longitude bounds may
+   * wrap past ±180 on one side (the caller handles the wrap).
    * @param {{ lat: number, lng: number }} c
    * @param {number} radiusKm
    */
   static boundingBox(c, radiusKm) {
-    const dLat = (radiusKm / GeoPoint.EARTH_RADIUS_KM) * (180 / Math.PI);
-    const cosLat = Math.cos((c.lat * Math.PI) / 180);
-    const dLng = cosLat < 1e-6 ? 180 : Math.min(180, dLat / cosLat);
-    return { minLat: Math.max(-90, c.lat - dLat), maxLat: Math.min(90, c.lat + dLat), minLng: c.lng - dLng, maxLng: c.lng + dLng };
+    const toDeg = 180 / Math.PI;
+    // The margin (a millionth of the radius) keeps points on the circle itself inside despite rounding.
+    const angle = (radiusKm / GeoPoint.EARTH_RADIUS_KM) * (1 + 1e-6);
+    const minLat = c.lat - angle * toDeg;
+    const maxLat = c.lat + angle * toDeg;
+    if (minLat <= -90 || maxLat >= 90) return { minLat: Math.max(-90, minLat), maxLat: Math.min(90, maxLat), minLng: -180, maxLng: 180 };
+    // The widest meridian is where it is tangent to the circle, poleward of the centre's latitude.
+    const dLng = Math.asin(Math.min(1, Math.sin(angle) / Math.cos(c.lat / toDeg))) * toDeg;
+    return { minLat, maxLat, minLng: c.lng - dLng, maxLng: c.lng + dLng };
   }
 }

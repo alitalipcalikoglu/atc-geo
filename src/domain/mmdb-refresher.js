@@ -28,6 +28,8 @@ export class MmdbRefresher {
   static CHECKSUM_MAX_BYTES = 4096;
   static CHECKSUM_TIMEOUT_MS = 30_000;
   static DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+  /** Wait after a failed run; doubles with every further failure, up to the interval. */
+  static RETRY_MS = 5 * 60_000;
 
   /**
    * @param {object} deps
@@ -55,6 +57,8 @@ export class MmdbRefresher {
     this.lastApplied = null;
     /** @type {{ at: number, result: 'updated'|'unchanged'|'failed', error: string|null }|null} */
     this.last = null;
+    /** Failed runs since the last good one. */
+    this.failures = 0;
     this.lastSuccessAt = 0;
     this.nextAt = 0;
     /** @type {NodeJS.Timeout|null} */ this.timer = null;
@@ -69,7 +73,7 @@ export class MmdbRefresher {
 
   /**
    * Schedule runs. The first one is due when the current file is older than the interval (now, if
-   * the file is missing); then every interval.
+   * the file is missing); then every interval, or sooner after a failed run ({@link delayMs}).
    */
   start() {
     let age = Infinity;
@@ -77,11 +81,16 @@ export class MmdbRefresher {
     this.#schedule(Math.max(1_000, Math.min(this.everyMs, this.everyMs - age)));
   }
 
+  /** Time from the end of the last run to the next one. */
+  get delayMs() {
+    return this.failures ? Math.min(this.everyMs, MmdbRefresher.RETRY_MS * 2 ** (this.failures - 1)) : this.everyMs;
+  }
+
   /** @param {number} delay */
   #schedule(delay) {
     if (this.stopped) return;
     this.nextAt = this.now() + delay;
-    this.timer = setTimeout(() => { this.refresh().finally(() => this.#schedule(this.everyMs)); }, delay);
+    this.timer = setTimeout(() => { this.refresh().finally(() => this.#schedule(this.delayMs)); }, delay);
     this.timer.unref();
   }
 
@@ -146,6 +155,7 @@ export class MmdbRefresher {
     }
     this.counts[result]++;
     this.last = { at: this.now(), result, error };
+    this.failures = result === 'failed' ? this.failures + 1 : 0;
     if (result !== 'failed') this.lastSuccessAt = this.last.at;
     if (error) this.logger?.error({ err: error }, 'IP database refresh failed; the current file keeps serving');
     else this.logger?.info({ result, type: this.ipLookup.info().city?.type ?? null }, 'IP database refresh');
@@ -178,9 +188,15 @@ export class MmdbRefresher {
     this.#assertUrl(this.options.url);
     const res = await this.fetch(this.options.url, { signal: AbortSignal.any([signal, AbortSignal.timeout(MmdbRefresher.DOWNLOAD_TIMEOUT_MS)]) });
     this.#assertUrl(res.url || this.options.url);
-    if (!res.ok || !res.body) throw new Error(`download URL answered ${res.status}`);
+    if (!res.ok || !res.body) {
+      await ResponseBody.discard(res);
+      throw new Error(`download URL answered ${res.status}`);
+    }
     const declared = Number(res.headers.get('content-length') ?? 0);
-    if (declared > MmdbRefresher.MAX_BYTES) throw new Error(`download is ${declared} bytes, more than ${MmdbRefresher.MAX_BYTES}`);
+    if (declared > MmdbRefresher.MAX_BYTES) {
+      await ResponseBody.discard(res);
+      throw new Error(`download is ${declared} bytes, more than ${MmdbRefresher.MAX_BYTES}`);
+    }
     const hash = createHash('sha256');
     let n = 0;
     const meter = new Transform({
