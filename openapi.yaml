@@ -145,7 +145,7 @@ paths:
       operationId: atc-geo.ip.lookupSelf
       summary: Look up the caller's own IP address
       description: >-
-        Looks up `request.ip` (the client address Fastify resolves, honoring TRUST_PROXY). Same
+        Looks up `request.ip` (the client address Fastify resolves, honoring TRUST_PROXY_HOPS). Same
         lookup logic and response shape as `GET /v1/ip/{ip}`.
       tags: [ip]
       x-required-role: read

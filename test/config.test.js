@@ -33,3 +33,10 @@ test('Config: MMDB_SHA256/ASN_MMDB_SHA256 are optional and lower-cased', () => {
   const c = Config.fromEnv(testEnv({ MMDB_SHA256: hex, ASN_MMDB_SHA256: hex }));
   assert.deepEqual([c.mmdbSha256, c.asnMmdbSha256], ['a'.repeat(64), 'a'.repeat(64)]);
 });
+
+test('Config: TRUST_PROXY_HOPS counts the proxies in front, a leftover TRUST_PROXY stops the start', () => {
+  const load = (/** @type {Record<string, string>} */ o) => Config.fromEnv(testEnv(o));
+  assert.equal(load({}).trustProxyHops, 0);
+  assert.equal(load({ TRUST_PROXY_HOPS: '2' }).trustProxyHops, 2);
+  for (const [name, value] of [['TRUST_PROXY', 'true'], ['TRUST_PROXY', 'false'], ['TRUST_PROXY_HOPS', '11'], ['TRUST_PROXY_HOPS', 'true']]) assert.throws(() => load({ [name]: value }), ConfigError);
+});

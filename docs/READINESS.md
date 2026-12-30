@@ -109,7 +109,7 @@ Redacts `authorization`.
 ## Tracing
 
 Accepts an inbound `X-Request-Id` of up to 128 characters (a longer one is replaced by a fresh id). Also parses an inbound `traceparent` via
-`@atc-web/atc-service-core`'s `registerRequestContext`, trust-gated on `TRUST_PROXY` (same boundary as
+`@atc-web/atc-service-core`'s `registerRequestContext`, trust-gated on `TRUST_PROXY_HOPS` (same boundary as
 `X-Forwarded-*`): trusted, the caller's trace-id is continued with a fresh span-id; untrusted or
 malformed, a fresh trace is started. Both `traceId`/`spanId` are logged on every request line. See
 [OBSERVABILITY.md](../../atc-stack/docs/OBSERVABILITY.md).

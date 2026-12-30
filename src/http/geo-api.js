@@ -89,8 +89,7 @@ export class GeoApi {
     const { config } = this;
     const app = Fastify({
       ...(config.tls ? { https: { cert: readFileSync(config.tls.certPath), key: readFileSync(config.tls.keyPath), minVersion: 'TLSv1.2' } } : {}),
-      ...requestOptions({ logger: this.logger, logLevel: config.logLevel }),
-      trustProxy: config.trustProxy,
+      ...requestOptions({ trustProxyHops: config.trustProxyHops, logger: this.logger, logLevel: config.logLevel }),
       bodyLimit: config.bodyLimit,
       // A place id (`/collections/:name/places/:id`) is up to 200 characters of any script; the
       // router measures the percent-encoded form, up to 12 characters per code point (4 UTF-8
@@ -98,7 +97,7 @@ export class GeoApi {
       routerOptions: { maxParamLength: Schemas.id.maxLength * 12 },
       ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
     });
-    registerRequestContext(app, { trustProxy: config.trustProxy });
+    registerRequestContext(app, { trustProxyHops: config.trustProxyHops });
     app.decorateRequest('apiKey', /** @type {any} */ (null));
     jsonParser(app);
     app.setErrorHandler(createErrorHandler(GeoError));
