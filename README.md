@@ -63,7 +63,7 @@ Errors are JSON: `{ "error": { "code", "message", "details?" } }`: `VALIDATION_F
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | GET | `/health`, `/ready`, `/v1/info` | none | Liveness; readiness (database, IP database when configured; cached 10 s); service identity (version, API version, capabilities, schema version, service-core version). |
-| GET | `/v1/ip/:ip`, `/v1/ip/self` | read | Geolocation of an address, or of the caller (`self` is the socket peer, or the forwarded client address with `TRUST_PROXY_HOPS` above 0; behind the gateway without it, the gateway's own address). |
+| GET | `/v1/ip/:ip`, `/v1/ip/self` | read | Geolocation of an address, or of the caller (`self` is the socket peer, or the forwarded client address when the peer is one of the `TRUSTED_PROXIES`; behind an unlisted gateway, the gateway's own address). |
 | POST | `/v1/ip/batch` | read | `{ ips: [...], lang? }` → per-address results or errors. |
 | POST | `/v1/ip/cidr` | read | `{ cidrs: [≤100], lang? }` → per network: `network`, `address`, `prefixLength`, `matchedNetwork`, `spansMultiple`, `lookup`; more than 100 is `413 BATCH_TOO_LARGE`. |
 | GET / POST | `/v1/database`, `/v1/database/reload` | read / write | Loaded databases, build dates, lookup counters, refresh schedule and runs, flags list, time zone polygons; reload the IP databases. |
@@ -95,9 +95,9 @@ Scenario walkthroughs for every feature live in [examples/](examples/README.md).
 
 ## Configuration
 
-Environment only; see [.env.example](.env.example). Required: `GEO_API_KEYS`. Shutdown budget: `AUDIT_DRAIN_MS` (default `5000`; `30s` and the other duration forms are accepted) is how long the audit backlog may keep being delivered after SIGTERM; the force-exit budget is 5 000 + `AUDIT_DRAIN_MS` + 5 000 = 15 000 ms by default and PM2's `kill_timeout` (20 000) must stay above it, see [docs/READINESS.md](docs/READINESS.md). IP geolocation needs `MMDB_PATH` (and optionally `ASN_MMDB_PATH`); see [examples/ip-databases.md](examples/ip-databases.md) for free databases. Optional: `MMDB_REFRESH_URL` + `MMDB_REFRESH_SHA256_URL` (https; both or neither; need `MMDB_PATH` in a writable directory; exclude `MMDB_SHA256`), `MMDB_REFRESH_HOURS` (default 24, 1-480), `ALLOW_INSECURE_URLS` (default false: plain http for those URLs, local installs only), `IP_FLAGS_FILE`, `TZ_FILE`. Notable: `MMDB_MAX_AGE_DAYS` (default 60; `/ready` shows `ipDatabase.ageDays` and `stale`, `/metrics` has `geo_database_stale`), `MMDB_SHA256` / `ASN_MMDB_SHA256` (optional checksum verification, see "Security notes"), `DEFAULT_LANG`, `MAX_BATCH`, `MAX_POINTS`, `MAX_RADIUS_KM`, `RATE_LIMIT_MAX`, `TRUST_PROXY_HOPS` (needed for `/v1/ip/self` behind a proxy), `TLS_CERT_PATH` / `TLS_KEY_PATH`.
+Environment only; see [.env.example](.env.example). Required: `GEO_API_KEYS`. Shutdown budget: `AUDIT_DRAIN_MS` (default `5000`; `30s` and the other duration forms are accepted) is how long the audit backlog may keep being delivered after SIGTERM; the force-exit budget is 5 000 + `AUDIT_DRAIN_MS` + 5 000 = 15 000 ms by default and PM2's `kill_timeout` (20 000) must stay above it, see [docs/READINESS.md](docs/READINESS.md). IP geolocation needs `MMDB_PATH` (and optionally `ASN_MMDB_PATH`); see [examples/ip-databases.md](examples/ip-databases.md) for free databases. Optional: `MMDB_REFRESH_URL` + `MMDB_REFRESH_SHA256_URL` (https; both or neither; need `MMDB_PATH` in a writable directory; exclude `MMDB_SHA256`), `MMDB_REFRESH_HOURS` (default 24, 1-480), `ALLOW_INSECURE_URLS` (default false: plain http for those URLs, local installs only), `IP_FLAGS_FILE`, `TZ_FILE`. Notable: `MMDB_MAX_AGE_DAYS` (default 60; `/ready` shows `ipDatabase.ageDays` and `stale`, `/metrics` has `geo_database_stale`), `MMDB_SHA256` / `ASN_MMDB_SHA256` (optional checksum verification, see "Security notes"), `DEFAULT_LANG`, `MAX_BATCH`, `MAX_POINTS`, `MAX_RADIUS_KM`, `RATE_LIMIT_MAX`, `TRUSTED_PROXIES` (needed for `/v1/ip/self` behind a proxy), `TLS_CERT_PATH` / `TLS_KEY_PATH`.
 
-`TRUST_PROXY_HOPS` (default `0`) is the number of reverse proxies in front of this service that append to `X-Forwarded-For`; the client address is the entry the outermost of them added, and the socket's own address when the header has fewer entries. Behind atc-gateway that is `1` plus the gateway's own `TRUST_PROXY_HOPS`. The former `TRUST_PROXY` is refused at startup.
+`TRUSTED_PROXIES` (default empty) lists the reverse proxies whose `X-Forwarded-*` headers count: addresses and CIDR ranges, IPv4 and IPv6, comma separated, no host names. From a listed peer the client is the first address in `X-Forwarded-For`, from the right, that is not listed; the forwarding headers of any other peer are ignored and its socket address counts, so the service may be reachable directly and through a proxy. Behind atc-gateway list the address the gateway connects from (`127.0.0.1,::1` on one host, the container's fixed address in a Compose network), nothing in front of it, and never a range clients connect from. An unusable entry, or a leftover `TRUST_PROXY` or `TRUST_PROXY_HOPS`, stops the start.
 
 ## Security notes
 
@@ -158,7 +158,7 @@ lookups are read-only and in-memory once loaded, which would scale independently
 ## Observability
 
 Accepts an inbound `X-Request-Id` of up to 128 characters (a longer one is replaced by a fresh id) and logs it via Fastify's default request
-logging. Also parses an inbound `traceparent`, trusted only when `TRUST_PROXY_HOPS` is above 0 — the caller's
+logging. Also parses an inbound `traceparent`, trusted only from one of the `TRUSTED_PROXIES` — the caller's
 trace-id is continued with a fresh span-id for this hop, both logged as `traceId`/`spanId` via
 `@atc-web/atc-service-core`'s `registerRequestContext`. See
 [OBSERVABILITY.md](../atc-stack/docs/OBSERVABILITY.md).

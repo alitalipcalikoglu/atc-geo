@@ -22,12 +22,13 @@ test('API: probes, auth and roles', async (t) => {
   assert.equal((await app.inject({ url: '/v1/nope', headers: bearer(RW_KEY) })).statusCode, 404);
 });
 
-test('API: the caller\'s address is the entry the outermost trusted proxy appended, not what the client wrote', async (t) => {
-  const { app } = await buildApp({ TRUST_PROXY_HOPS: '1' });
+test('API: the caller\'s address is the one a trusted proxy vouches for, not what the client wrote', async (t) => {
+  const { app } = await buildApp({ TRUSTED_PROXIES: '10.0.0.2' });
   t.after(() => app.close());
   const self = async (/** @type {string} */ forwarded) => json(await app.inject({ url: '/v1/ip/self', headers: { ...bearer(READ_KEY), 'x-forwarded-for': forwarded }, remoteAddress: '10.0.0.2' })).ip;
   assert.equal(await self('6.6.6.6, 81.9.9.9'), '81.9.9.9');
   assert.equal(await self('not-an-address'), '10.0.0.2', 'a broken chain falls back to the socket');
+  assert.equal(json(await app.inject({ url: '/v1/ip/self', headers: { ...bearer(READ_KEY), 'x-forwarded-for': '81.9.9.9' }, remoteAddress: '10.0.0.3' })).ip, '10.0.0.3', 'a peer that is not listed speaks for itself only');
   const plain = await buildApp();
   t.after(() => plain.app.close());
   assert.equal(json(await plain.app.inject({ url: '/v1/ip/self', headers: { ...bearer(READ_KEY), 'x-forwarded-for': '81.9.9.9' }, remoteAddress: '10.0.0.2' })).ip, '10.0.0.2');

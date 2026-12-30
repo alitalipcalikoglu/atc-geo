@@ -48,7 +48,7 @@ A public address the database does not know. `source` says which database answer
 gcurl $GEO/v1/ip/self
 ```
 
-Looks up the address the request came from (`X-Forwarded-For` is honoured only with `TRUST_PROXY_HOPS` above 0). Handy for a "where am I" endpoint routed through the gateway; behind the gateway (or any proxy) the right `TRUST_PROXY_HOPS` is required, otherwise the answer describes the gateway's own address.
+Looks up the address the request came from (`X-Forwarded-For` is honoured only from one of the `TRUSTED_PROXIES`). Handy for a "where am I" endpoint routed through the gateway; behind the gateway (or any proxy) its address must be in `TRUSTED_PROXIES`, otherwise the answer describes the gateway's own address.
 
 ## Batches
 
