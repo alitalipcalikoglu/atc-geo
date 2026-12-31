@@ -20,6 +20,13 @@ gcurl "$GEO/v1/phone?number=(212)%20555-0100&country=US"         # → +12125550
 gcurl "$GEO/v1/phone?number=011%2044%2020%207946%200958&country=US"   # US international prefix 011 → +442079460958
 ```
 
+What is dialled before a national number inside the country (the trunk prefix) is dropped: `0` in most countries, `8` in Russia, Kazakhstan, Belarus and Turkmenistan, `06` in Hungary. In some countries the leading 0 is part of the number and stays, among them Italy, Côte d'Ivoire, Congo-Brazzaville and Benin:
+
+```bash
+gcurl "$GEO/v1/phone?number=8%20(495)%20123-45-67&country=RU"    # → +74951234567
+gcurl "$GEO/v1/phone?number=07%2007%2012%2034%2056&country=CI"   # → +2250707123456
+```
+
 Without a country the answer is `valid: false, reason: "no country and no international prefix"`. Use the country from the user's profile or from an [IP lookup](ip-lookup.md).
 
 ## National plans and number types

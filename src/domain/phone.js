@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { GeoError } from './errors.js';
 
-/** @typedef {{ types: [string, RegExp][], keepTrunkZero: boolean }} Plan */
+/** @typedef {{ types: [string, RegExp][] }} Plan */
+/** @typedef {{ prefix: RegExp, digits: [number, number] }} Trunk */
 
 /**
  * E.164 normalisation from the calling-code table: strips formatting, resolves the country from
@@ -24,12 +25,28 @@ export class Phone {
     this.plans = new Map();
     /** @type {Map<string, Plan>} by calling code, for plans shared by every country on the code (NANP) */
     this.codePlans = new Map();
-    const file = /** @type {{ plans: { countries?: string[], callingCode?: string, keepTrunkZero?: boolean, types: [string, string][] }[] }} */ (JSON.parse(readFileSync(plansPath, 'utf8')));
+    const file = /** @type {{ trunk: { zeroIsPartOfNumber: string[], other: { countries: string[], prefix: string, digits: [number, number] }[] }, plans: { countries?: string[], callingCode?: string, types: [string, string][] }[] }} */ (JSON.parse(readFileSync(plansPath, 'utf8')));
+    this.zeroCountries = new Set(file.trunk.zeroIsPartOfNumber);
+    /** @type {Map<string, Trunk>} by country alpha-2, for trunk prefixes other than 0 */
+    this.trunks = new Map(file.trunk.other.flatMap((t) => t.countries.map((c) => /** @type {[string, Trunk]} */ ([c, { prefix: new RegExp(t.prefix), digits: t.digits }]))));
     for (const p of file.plans) {
-      const plan = { types: p.types.map(([t, re]) => /** @type {[string, RegExp]} */ ([t, new RegExp(re)])), keepTrunkZero: p.keepTrunkZero === true };
+      const plan = { types: p.types.map(([t, re]) => /** @type {[string, RegExp]} */ ([t, new RegExp(re)])) };
       for (const c of p.countries ?? []) this.plans.set(c, plan);
       if (p.callingCode) this.codePlans.set(p.callingCode, plan);
     }
+  }
+
+  /**
+   * A national number without the trunk prefix dialled before it inside the country. A prefix other
+   * than 0 can also be how a number begins, so it goes only when a whole number is left behind it.
+   * @param {string} country @param {string} digits
+   */
+  #withoutTrunk(country, digits) {
+    if (this.zeroCountries.has(country)) return digits;
+    const trunk = this.trunks.get(country);
+    if (!trunk) return digits.replace(/^0+/, '');
+    const rest = digits.replace(trunk.prefix, '');
+    return rest.length >= trunk.digits[0] && rest.length <= trunk.digits[1] ? rest : digits;
   }
 
   /** @param {string} country @param {string} callingCode @returns {Plan|undefined} */
@@ -63,8 +80,7 @@ export class Phone {
       if (c.callingCodes.length === 0) return { input: raw, e164: null, valid: false, reason: `no calling code for ${c.alpha2}`, type: null, country: c.alpha2, countries: [c.alpha2], callingCode: null, national: digits };
       callingCode = c.callingCodes[0];
       countries = [c.alpha2];
-      // Trunk prefix 0 (most plans) is dropped; NANP has none, and in Italy the 0 is part of the number.
-      if (digits.startsWith('0') && callingCode !== '1' && !this.plan(c.alpha2, callingCode)?.keepTrunkZero) digits = digits.replace(/^0+/, '');
+      if (callingCode !== '1') digits = this.#withoutTrunk(c.alpha2, digits);
       // NANP: a national number written with the country code already (1 555 ...) stays as is.
       if (callingCode === '1' && digits.length === 11 && digits.startsWith('1')) digits = digits.slice(1);
       digits = callingCode + digits;

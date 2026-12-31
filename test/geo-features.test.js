@@ -517,3 +517,23 @@ test('PlaceStore: nearby finds places across the pole, each once', async (t) => 
   assert.deepEqual(await near('lat=86&lng=10&radius=1000'), ['far-side', 'edge', 'seam']);
   assert.deepEqual(json(await app.inject({ url: '/v1/reverse?lat=86&lon=10&limit=3', headers })).items.length, 3);
 });
+
+test('MmdbRefresher: a file that was swapped in but did not load is loaded by the next run, and a removed file is downloaded again', async () => {
+  const { d, target, ipLookup } = setup('reload');
+  const asn = join(d, 'asn.mmdb');
+  const good = cityDatabase({ buildEpoch: 1_700_000_001 });
+  ipLookup.paths.asnMmdbPath = asn;
+  writeFileSync(asn, 'broken');
+  const fresh = cityDatabase({ buildEpoch: 1_800_000_000 });
+  const r = new MmdbRefresher({ options: { url: 'https://dl.test/city.mmdb', sha256Url: 'https://dl.test/sum', everyHours: 24 }, target, allowInsecure: false, ipLookup, fetch: fakeFetch({ 'https://dl.test/city.mmdb': { body: fresh }, 'https://dl.test/sum': { body: sha(fresh) } }) });
+  assert.equal((await r.refresh()).result, 'failed');
+  const again = await r.refresh();
+  assert.deepEqual([again.result, r.failures], ['failed', 2], 'still not loaded: not a success');
+  writeFileSync(asn, good);
+  assert.deepEqual(await r.refresh(), { result: 'updated', error: null });
+  assert.equal(ipLookup.info().city?.buildEpoch, 1_800_000_000);
+  assert.equal((await r.refresh()).result, 'unchanged');
+  rmSync(target);
+  assert.equal((await r.refresh()).result, 'updated');
+  assert.deepEqual(readFileSync(target), fresh);
+});

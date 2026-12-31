@@ -123,8 +123,13 @@ export class MmdbRefresher {
     try {
       const expected = await this.#checksum(signal);
       const gz = new URL(this.options.url).pathname.endsWith('.gz');
-      if (expected === this.lastApplied || (!gz && existsSync(this.target) && MmdbRefresher.digest(readFileSync(this.target)) === expected)) {
-        result = 'unchanged';
+      if (existsSync(this.target) && (expected === this.lastApplied || (!gz && MmdbRefresher.digest(readFileSync(this.target)) === expected))) {
+        // The file is here, but an earlier reload may have failed (a broken ASN file next to it): the old data would keep serving.
+        if (this.ipLookup.loadError !== null) {
+          this.#reload();
+          result = 'updated';
+        } else result = 'unchanged';
+        this.lastApplied = expected;
       } else {
         const actual = await this.#download(download, signal);
         if (actual !== expected) throw new Error(`checksum mismatch: published ${expected}, downloaded ${actual}`);
@@ -144,8 +149,7 @@ export class MmdbRefresher {
         renameSync(candidate, this.target);
         if (hasSidecar) renameSync(`${tmp}.sha256`, sidecar);
         this.lastApplied = expected;
-        const reload = this.ipLookup.reload();
-        if (!reload.ok) throw new Error(`downloaded file swapped in but failed to load: ${reload.error}`);
+        this.#reload();
         result = 'updated';
       }
     } catch (err) {
@@ -160,6 +164,11 @@ export class MmdbRefresher {
     if (error) this.logger?.error({ err: error }, 'IP database refresh failed; the current file keeps serving');
     else this.logger?.info({ result, type: this.ipLookup.info().city?.type ?? null }, 'IP database refresh');
     return { result, error };
+  }
+
+  #reload() {
+    const reload = this.ipLookup.reload();
+    if (!reload.ok) throw new Error(`downloaded file swapped in but failed to load: ${reload.error}`);
   }
 
   /** @param {string} url */

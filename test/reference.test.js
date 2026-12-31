@@ -154,3 +154,16 @@ test('Phone: the Turkish non-geographic ranges of the national plan are valid', 
   assert.deepEqual(types, { 800: 'toll-free', 811: 'uan', 812: 'uan', 850: 'voip', 888: 'premium', 898: 'premium', 900: 'premium', 592: 'mobile', 822: null, 860: null });
   assert.equal(p.normalize('+90 850 123 45 6').valid, false, 'one digit short');
 });
+
+test('Phone: the trunk prefix of the country is dropped, a leading 0 that belongs to the number stays', () => {
+  const p = new Phone(ref);
+  const e164 = (/** @type {string} */ n, /** @type {string} */ country) => { const r = p.normalize(n, { country }); return r.valid ? r.e164 : r.reason; };
+  for (const [country, number, expected] of [
+    ['CI', '07 07 12 34 56', '+2250707123456'], ['CG', '06 612 3456', '+242066123456'], ['BJ', '01 90 01 12 34', '+2290190011234'], ['IT', '06 1234 5678', '+390612345678'],
+    ['RU', '8 (495) 123-45-67', '+74951234567'], ['RU', '8 800 200 01 22', '+78002000122'], ['RU', '800 200 01 22', '+78002000122'], ['RU', '495 123 45 67', '+74951234567'],
+    ['KZ', '8 701 123 45 67', '+77011234567'], ['LT', '8 612 34567', '+37061234567'], ['LT', '0 612 34567', '+37061234567'], ['LT', '800 12345', '+37080012345'],
+    ['BY', '8 029 123 45 67', '+375291234567'], ['BY', '80 29 123 45 67', '+375291234567'], ['TM', '8 66 123456', '+99366123456'],
+    ['HU', '06 30 123 4567', '+36301234567'], ['HU', '06 1 234 5678', '+3612345678'], ['MH', '1 235 1234', '+6922351234'],
+    ['TR', '0532 123 45 67', '+905321234567'], ['AU', '02 9876 5432', '+61298765432'], ['GA', '011 12 34 56', '+24111123456'],
+  ]) assert.equal(e164(number, country), expected, `${country} ${number}`);
+});
