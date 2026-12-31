@@ -194,3 +194,11 @@ test('API: /ready reports the age of the IP database and whether it is stale, wi
   t.after(() => none.app.close());
   assert.deepEqual(json(await none.app.inject({ url: '/ready' })).ipDatabase, { configured: false, loaded: false, builtAt: null, ageDays: null, stale: false });
 });
+
+test('API: a place may not be called . or .., which a client resolves to the parent path', async (t) => {
+  const { app } = await buildApp();
+  t.after(() => app.close());
+  await app.inject({ method: 'POST', url: '/v1/collections', headers: bearer(WRITE_KEY), payload: { name: 'branches' } });
+  const put = (/** @type {string} */ id) => app.inject({ method: 'PUT', url: '/v1/collections/branches/places', headers: bearer(WRITE_KEY), payload: { places: [{ id, name: 'X', lat: 1, lng: 1 }] } });
+  assert.deepEqual([(await put('.')).statusCode, (await put('..')).statusCode, (await put('...')).statusCode], [400, 400, 200]);
+});

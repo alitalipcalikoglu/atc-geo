@@ -2237,7 +2237,7 @@ components:
       additionalProperties: false
       required: [id, name, lat, lng]
       properties:
-        id: { type: string, minLength: 1, maxLength: 200, description: "1-200 characters of any text, unique within the collection (a branch code, an external place id)." }
+        id: { type: string, minLength: 1, maxLength: 200, not: { enum: [".", ".."] }, description: "1-200 characters of any text except `.` and `..`, unique within the collection (a branch code, an external place id)." }
         name: { type: string, maxLength: 200 }
         lat: { type: number, minimum: -90, maximum: 90 }
         lng: { type: number, minimum: -180, maximum: 180 }

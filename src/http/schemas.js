@@ -3,6 +3,8 @@ export class Schemas {
   static name = { type: 'string', pattern: '^[a-z0-9]+([.\\-_][a-z0-9]+)*$', maxLength: 80 };
   /** A place id: 1-200 characters of any text (a natural key such as a branch code or an external place id). */
   static id = { type: 'string', minLength: 1, maxLength: 200 };
+  /** For a new record: `.` and `..` are refused, because clients resolve them away in a path, and `DELETE .../..` then deletes the parent. */
+  static newId = { ...Schemas.id, not: { enum: ['.', '..'] } };
   /** A place name: up to 200 characters of any script. */
   static placeName = { type: 'string', maxLength: 200 };
   /**
@@ -43,7 +45,7 @@ export class Schemas {
 
   static createCollection = Schemas.body(['name'], { name: Schemas.name, description: { type: 'string', maxLength: 500 } });
   static patchCollection = { type: 'object', additionalProperties: false, minProperties: 1, properties: { description: { type: 'string', maxLength: 500 } } };
-  static place = { type: 'object', additionalProperties: false, required: ['id', 'name', 'lat', 'lng'], properties: { id: Schemas.id, name: Schemas.placeName, lat: { type: 'number' }, lng: { type: 'number' }, attrs: { type: 'object', maxProperties: 50 } } };
+  static place = { type: 'object', additionalProperties: false, required: ['id', 'name', 'lat', 'lng'], properties: { id: Schemas.newId, name: Schemas.placeName, lat: { type: 'number' }, lng: { type: 'number' }, attrs: { type: 'object', maxProperties: 50 } } };
   static upsertPlaces = Schemas.body(['places'], { places: { type: 'array', minItems: 1, maxItems: 100_000, items: Schemas.place } });
   static nameParams = { type: 'object', properties: { name: Schemas.name }, required: ['name'] };
   static placeParams = { type: 'object', properties: { name: Schemas.name, id: Schemas.id }, required: ['name', 'id'] };
